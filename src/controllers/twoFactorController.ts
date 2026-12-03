@@ -5,6 +5,7 @@ import { createSession } from '../sessions';
 import { sessionContext } from '../requestContext';
 import { accessTokenResponse, readTwoFactorTicket } from '../tokens';
 import {
+  consumeLoginTicket,
   consumeRecoveryCode,
   disableTotp,
   enableTotp,
@@ -117,11 +118,19 @@ export async function verifyTwoFactor(req: Request, res: Response): Promise<void
     return;
   }
 
-  const userId = readTwoFactorTicket(parsed.value.ticket);
-  if (!userId) {
+  const ticket = readTwoFactorTicket(parsed.value.ticket);
+  if (!ticket) {
     res.status(401).json({ error: 'Invalid or expired login ticket.' });
     return;
   }
+
+  // Consumed before the code check: a ticket can never be replayed.
+  if (!(await consumeLoginTicket(ticket.jti, ticket.userId))) {
+    res.status(401).json({ error: 'Invalid or expired login ticket.' });
+    return;
+  }
+
+  const userId = ticket.userId;
 
   const user = await findPublicUser(userId);
   if (!user) {

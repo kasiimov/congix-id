@@ -43,23 +43,29 @@ export function accessTokenResponse(
   };
 }
 
+export interface TwoFactorTicket {
+  userId: string;
+  jti: string;
+}
+
 /** Proves the password step only; it cannot be used as an access token. */
-export function signTwoFactorTicket(userId: string): string {
-  return jwt.sign({ purpose: '2fa', userId }, config.jwtSecret, {
+export function signTwoFactorTicket(userId: string, jti: string): string {
+  return jwt.sign({ purpose: '2fa', userId, jti }, config.jwtSecret, {
     expiresIn: TWO_FACTOR_TICKET_TTL,
   });
 }
 
-export function readTwoFactorTicket(ticket: string): string | null {
+export function readTwoFactorTicket(ticket: string): TwoFactorTicket | null {
   try {
     const payload: string | JwtPayload = jwt.verify(ticket, config.jwtSecret);
     if (
       typeof payload === 'object' &&
       payload !== null &&
       payload.purpose === '2fa' &&
-      typeof payload.userId === 'string'
+      typeof payload.userId === 'string' &&
+      typeof payload.jti === 'string'
     ) {
-      return payload.userId;
+      return { userId: payload.userId, jti: payload.jti };
     }
     return null;
   } catch {

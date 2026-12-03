@@ -6,6 +6,8 @@ import oauthRoutes from './routes/oauthRoutes';
 import { discoveryDocument } from './oidc';
 import { checkDatabase } from './db';
 import { config } from './config';
+import { requestLogging, securityHeaders } from './httpMiddleware';
+import { renderMetrics } from './metrics';
 
 export function createApp() {
   const app = express();
@@ -15,7 +17,18 @@ export function createApp() {
     // Needed behind a proxy, otherwise every client looks like the proxy IP.
     app.set('trust proxy', config.trustProxy);
   }
-  app.use(cors());
+
+  app.use(securityHeaders);
+  app.use(requestLogging);
+
+  // Development without CORS_ORIGINS stays open for a local frontend; production
+  // sends no CORS headers unless origins are listed.
+  if (config.cors.allowAll) {
+    app.use(cors());
+  } else if (config.cors.origins.length > 0) {
+    app.use(cors({ origin: config.cors.origins }));
+  }
+
   app.use(express.json({ limit: '100kb' }));
   // OAuth token requests may arrive as application/x-www-form-urlencoded.
   app.use(express.urlencoded({ extended: false, limit: '100kb' }));
@@ -31,6 +44,17 @@ export function createApp() {
       database,
       uptime: Math.round(process.uptime()),
     });
+  });
+
+  app.get('/metrics', (req, res) => {
+    if (config.metricsToken) {
+      const provided = req.header('authorization') ?? '';
+      if (provided !== `Bearer ${config.metricsToken}`) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+    }
+    res.type('text/plain; version=0.0.4').send(renderMetrics());
   });
 
   app.use('/api/auth', authRoutes);

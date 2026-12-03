@@ -13,7 +13,8 @@ import { issueAuthToken } from '../authTokens';
 import { sendVerificationEmail } from '../emails';
 import { equalizeFailedLogin, hashPassword, verifyPassword } from '../passwords';
 import { findPublicUser, PublicUser, toPublicUser, USER_FIELDS } from '../users';
-import { accessTokenResponse, signTwoFactorTicket } from '../tokens';
+import { accessTokenResponse } from '../tokens';
+import { createLoginTicket } from '../twoFactor';
 import { sessionContext } from '../requestContext';
 import { recordAudit } from '../audit';
 import { scopesForRole } from '../scopes';
@@ -102,8 +103,8 @@ export async function login(req: Request, res: Response): Promise<void> {
 
   const user = toPublicUser(row);
   if (row.twoFactorEnabled) {
-    // No session yet: the password only bought a short-lived ticket.
-    res.json({ twoFactorRequired: true, ticket: signTwoFactorTicket(user.id) });
+    // No session yet: the password only bought a single-use short-lived ticket.
+    res.json({ twoFactorRequired: true, ticket: await createLoginTicket(user.id) });
     return;
   }
 

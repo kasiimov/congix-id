@@ -87,6 +87,15 @@ if (isProduction && !oidcIssuer.startsWith('https://')) {
   throw new Error('OIDC_ISSUER must use https in production.');
 }
 
+// Browser clients must be listed explicitly; development stays open so a local
+// frontend on another port keeps working.
+const corsOrigins = (readEnv('CORS_ORIGINS') ?? '')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+const metricsToken = readEnv('METRICS_TOKEN') ?? null;
+
 // Express only trusts X-Forwarded-For when this is set; without it the rate
 // limiter would see the proxy address as every client's IP.
 function parseTrustProxy(value: string | undefined): boolean | number | string | null {
@@ -127,4 +136,9 @@ export const config = {
     issuer: oidcIssuer,
     keyId: readEnv('OIDC_KEY_ID') ?? 'congix-id-1',
   },
+  cors: {
+    origins: corsOrigins,
+    allowAll: !isProduction && corsOrigins.length === 0,
+  },
+  metricsToken,
 } as const;

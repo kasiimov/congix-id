@@ -1,0 +1,152 @@
+# Congix ID API
+
+Базовый URL — значение `APP_URL` (локально `http://localhost:4000`). Тела запросов и ответов — JSON, кроме `/oauth/token`, который принимает и `application/x-www-form-urlencoded`.
+
+Аутентификация — `Authorization: Bearer <access token>`. Access-токен живёт `ACCESS_TOKEN_TTL` (по умолчанию 15 минут) и привязан к сессии: отзыв сессии делает его недействительным сразу, без ожидания истечения.
+
+Каждый ответ содержит `X-Request-ID` (входящий заголовок принимается, если он состоит из `[A-Za-z0-9._-]` до 64 символов). Ответы под `/api` и `/oauth` отдаются с `Cache-Control: no-store`.
+
+## Коды ошибок
+
+| Код | Когда |
+|-----|-------|
+| 400 | Неверное тело/параметры, битый JSON, невалидный или просроченный одноразовый токен |
+| 401 | Нет токена, токен недействителен, сессия отозвана, неверный пароль/2FA-код, неверный client_secret |
+| 403 | Аккаунт заблокирован, нет нужного скоупа |
+| 404 | Объект не найден |
+| 409 | Email уже зарегистрирован, 2FA уже включена |
+| 429 | Превышен лимит попыток (`Retry-After` в секундах) |
+| 503 | `/health`: база недоступна |
+
+Формат ошибки: `{ "error": "текст" }`. OAuth-эндпоинты отвечают в формате RFC 6749: `{ "error": "invalid_grant", "error_description": "…" }`.
+
+## Аккаунты
+
+| Метод и путь | Тело | Успех |
+|---|---|---|
+| `POST /api/auth/register` | `email`, `password`, `name?`, `role?` (`student` / `teacher`) | `201` + токены + `user` + `scopes` |
+| `POST /api/auth/login` | `email`, `password` | `200` + токены, либо `{ twoFactorRequired: true, ticket }` |
+| `POST /api/auth/refresh` | `refreshToken` | `200` + новая пара токенов (старый refresh отзывается) |
+| `POST /api/auth/logout` | `refreshToken` | `204`, идемпотентно |
+| `POST /api/auth/logout-all` | — | `204`, отзывает все сессии пользователя |
+| `GET /api/auth/me` | — | `200` + `user` + `scopes` |
+| `GET /api/auth/sessions` | — | `200` + сессии, у текущей `current: true` |
+| `DELETE /api/auth/sessions/:id` | — | `204` / `404` |
+
+Регистрация сразу отправляет письмо с подтверждением и создаёт сессию. Ответ с токенами выглядит так:
+
+```json
+{
+  "token": "<jwt>",
+  "refreshToken": "<opaque>",
+  "expiresIn": "15m",
+  "user": { "id": "uuid", "email": "a@b.c", "name": null, "role": "student", "emailVerified": false },
+  "scopes": ["profile:read"]
+}
+```
+
+## Почта и пароль
+
+| Метод и путь | Тело | Успех |
+|---|---|---|
+| `POST /api/auth/verify-email/request` | `email` | `202` (одинаково для существующего и неизвестного адреса) |
+| `POST /api/auth/verify-email/confirm` | `token` | `200` |
+| `POST /api/auth/password/reset/request` | `email` | `202` (одинаково для существующего и неизвестного адреса) |
+| `POST /api/auth/password/reset/confirm` | `token`, `password` | `200`, все сессии отзываются |
+
+Повторная отправка письма — не чаще раза в 60 секунд (cooldown), токены одноразовые: подтверждение живёт 24 часа, сброс пароля — 30 минут.
+
+## Двухфакторная аутентификация
+
+TOTP (RFC 6238), 6 цифр, шаг 30 секунд, окно ±1 шаг.
+
+| Метод и путь | Доступ | Тело | Успех |
+|---|---|---|---|
+| `POST /api/auth/2fa/setup` | Bearer | — | `200` + `secret` + `otpauthUrl` |
+| `POST /api/auth/2fa/enable` | Bearer | `code` | `200` + `recoveryCodes` (10 штук, показываются один раз) |
+| `POST /api/auth/2fa/disable` | Bearer | `password`, `code` (TOTP или резервный) | `200` |
+| `POST /api/auth/2fa/verify` | ticket | `ticket`, `code` | `200` + токены |
+
+При включённой 2FA `POST /api/auth/login` возвращает `{ "twoFactorRequired": true, "ticket": "…" }`. Тикет живёт 5 минут, одноразовый, и не принимается как access-токен. Секрет TOTP хранится в БД зашифрованным (AES-256-GCM), резервные коды — только хешами.
+
+## Скоупы и админка
+
+Скоупы выдаются по роли и пересчитываются из БД на каждом запросе, поэтому смена роли действует немедленно:
+
+| Роль | Скоупы |
+|---|---|
+| `student` | `profile:read` |
+| `teacher` | `profile:read`, `courses:manage` |
+| `admin` | `profile:read`, `admin:users`, `admin:roles`, `admin:clients`, `audit:read` |
+
+| Метод и путь | Скоуп |
+|---|---|
+| `GET /api/admin/users?limit&offset&q` | `admin:users` |
+| `PATCH /api/admin/users/:id/role` (`role`) | `admin:roles` |
+| `POST /api/admin/users/:id/block` / `unblock` | `admin:users` |
+| `GET /api/admin/audit?limit&offset` | `audit:read` |
+| `POST /api/admin/oauth/clients` (`name`, `redirectUris[]`, `scopes[]?`, `isPublic?`) | `admin:clients` |
+
+Нельзя менять роль и блокировать самого себя. Блокировка отзывает все сессии и закрывает вход (`403`); разблокировка возвращает доступ. Аудит (`audit_log`) хранит входы, смену роли, блокировки, 2FA, сброс пароля и регистрацию OAuth-клиентов.
+
+## OAuth 2.0 / OIDC
+
+| Метод и путь | Описание |
+|---|---|
+| `GET /.well-known/openid-configuration` | Discovery: issuer, endpoints, поддерживаемые flow, алгоритмы |
+| `GET /oauth/jwks.json` | Публичные ключи подписи (RS256) |
+| `GET /oauth/authorize` | Authorization code + PKCE S256, требует Bearer-токен пользователя |
+| `POST /oauth/token` | `authorization_code` и `refresh_token` |
+| `GET /oauth/userinfo` | Claims по access-токену |
+
+Параметры `/oauth/authorize`: `client_id`, `redirect_uri` (точное совпадение с зарегистрированным), `response_type=code`, `code_challenge`, `code_challenge_method=S256`, `state?`, `scope?` (подмножество скоупов клиента). Успех — `302` на `redirect_uri` с `code` и `state`; после проверки redirect URI ошибки тоже возвращаются редиректом (`error`, `error_description`).
+
+Обмен кода:
+
+```bash
+curl -X POST "$APP_URL/oauth/token" \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  --data-urlencode grant_type=authorization_code \
+  --data-urlencode client_id="$CLIENT_ID" \
+  --data-urlencode code="$CODE" \
+  --data-urlencode redirect_uri="$REDIRECT_URI" \
+  --data-urlencode code_verifier="$VERIFIER"
+```
+
+Ответ: `access_token`, `token_type: "Bearer"`, `expires_in`, `refresh_token`, `scope` и `id_token` при скоупе `openid`. Код одноразовый и живёт 5 минут; refresh-токен привязан к `client_id` и ротируется. Public-клиенты не имеют секрета и обязаны использовать PKCE, confidential — передают `client_secret` и при обмене кода, и при refresh.
+
+## Служебные эндпоинты
+
+| Метод и путь | Описание |
+|---|---|
+| `GET /` | `{ "message": "Congix ID API is running" }` |
+| `GET /health` | `200` + `{ status, database, uptime }`, `503` если БД недоступна |
+| `GET /metrics` | Счётчики запросов в формате Prometheus; при заданном `METRICS_TOKEN` требует `Authorization: Bearer <token>` |
+
+## Переменные окружения
+
+| Переменная | Назначение |
+|---|---|
+| `DATABASE_URL` | Строка подключения к PostgreSQL (обязательна) |
+| `PORT` | Порт API (по умолчанию 4000) |
+| `APP_URL` | Публичный базовый URL для ссылок в письмах и issuer по умолчанию |
+| `JWT_SECRET` | Подпись access-токенов и 2FA-тикетов (в production обязательна) |
+| `DATA_ENCRYPTION_KEY` | Шифрование TOTP-секретов; при отсутствии берётся `JWT_SECRET` |
+| `ACCESS_TOKEN_TTL`, `REFRESH_TOKEN_TTL_DAYS` | Время жизни токенов (15 минут, 30 дней) |
+| `RATE_LIMIT_WINDOW_MS`, `RATE_LIMIT_MAX`, `LOGIN_RATE_LIMIT_MAX` | Лимиты попыток |
+| `TRUST_PROXY` | Число хопов прокси или подсеть для корректного IP |
+| `CORS_ORIGINS` | Список origin через запятую; в production без него CORS-заголовки не отправляются |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | Отправка писем; в production `SMTP_HOST` обязателен |
+| `OIDC_ISSUER`, `OIDC_PRIVATE_KEY`, `OIDC_KEY_ID` | Issuer и RSA-ключ подписи ID-токенов (`OIDC_PRIVATE_KEY` обязателен в production) |
+| `METRICS_TOKEN` | Если задан, `/metrics` требует Bearer-токен |
+
+## Проверка
+
+```bash
+npm run typecheck
+npm run build
+npm run db:init          # применяет db/schema.sql
+npm test                 # поднимает SMTP-фейк и два инстанса API, гоняет все наборы
+```
+
+`npm test` нужен `DATABASE_URL` на одноразовую базу; наборы лежат в `tests/`, в CI (`.github/workflows/ci.yml`) используется сервисный PostgreSQL.

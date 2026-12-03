@@ -9,10 +9,10 @@
 | M1 | Сессии и refresh-токены | таблица `sessions`, opaque refresh-токен (в БД только SHA-256), ротация при обновлении, `logout` / `logout-all`, список устройств и отзыв одной сессии, access-токен 15 мин, мгновенный отзыв через проверку сессии | готово, E2E 39/39 |
 | M2 | Защита от перебора | rate limit на `/login`, `/register`, `/refresh`, блокировка по IP+аккаунту, одинаковое время ответа для «нет пользователя» и «неверный пароль» | готово, E2E 10/10 |
 | M3 | Почта | подтверждение email и сброс пароля: одноразовые токены (хеш в БД, TTL, cooldown), общий ответ на неизвестный адрес, сброс пароля отзывает все сессии, отправка через SMTP | готово, E2E 27/27 (доставка проверена SMTP-сервером) |
-| M4 | 2FA | TOTP (RFC 6238) без зависимостей, секрет шифруется в БД, резервные коды хешами, двухшаговый логин через короткоживущий ticket | готово, E2E 31/31 |
+| M4 | 2FA | TOTP (RFC 6238) без зависимостей, секрет шифруется в БД, резервные коды хешами, двухшаговый логин через одноразовый короткоживущий ticket | готово, E2E 32/32 |
 | M5 | Роли и скоупы | `scopes` в токене, роли читаются из БД на каждом запросе, `requireScope`, админ-эндпоинты (пользователи, роли, блокировка), аудит | готово, E2E 27/27 |
 | M6 | OAuth 2.0 / OIDC | реестр клиентов, authorization code + PKCE, `/oauth/token`, `/.well-known/openid-configuration`, JWKS, `userinfo` | готово, E2E 39/39 |
-| M7 | Эксплуатация | allowlist CORS, security headers, структурные логи, метрики, тесты и CI, документация API | следующее |
+| M7 | Эксплуатация | allowlist CORS, security headers, структурные логи, метрики, уборка просроченных записей, тесты и CI, документация API | готово, E2E 196/196, CI |
 
 ## Устройство кода
 
@@ -26,6 +26,8 @@
 - `src/tokens.ts` — подпись access-токенов и 2FA-тикетов; `src/scopes.ts` — скоупы ролей; `src/audit.ts` — аудит.
 - `src/passwords.ts` — bcrypt; `src/users.ts` — тип и выборки пользователя; `src/emails.ts` + `src/mailer.ts` — письма.
 - `src/rateLimit.ts` — лимиты; `src/validation.ts` — разбор входных данных; `db/schema.sql` — схема.
+- `src/httpMiddleware.ts` — security headers и JSON-логи запросов; `src/metrics.ts` — счётчики для `/metrics`; `src/maintenance.ts` — уборка просроченных записей.
+- `tests/` — E2E-наборы и раннер (`npm test`); `.github/workflows/ci.yml` — typecheck, build и E2E в CI; `docs/API.md` — справочник API.
 
 ## Правила, которых держимся на всех этапах
 
@@ -69,9 +71,9 @@
 - [x] TOTP (RFC 6238) на `node:crypto`: base32-секрет, 6 цифр, шаг 30 с, окно ±1 шаг, `timingSafeEqual`.
 - [x] Секрет TOTP хранится как AES-256-GCM-шифртекст (`DATA_ENCRYPTION_KEY`, иначе `JWT_SECRET`), `/me` его не отдаёт.
 - [x] `/2fa/setup`, `/2fa/enable` (10 резервных кодов один раз), `/2fa/disable` (пароль + код или резервный код).
-- [x] Логин при 2FA: пароль → `2faTicket` на 5 минут → `/2fa/verify` выдаёт сессию; тикет не принимается как access-токен.
+- [x] Логин при 2FA: пароль → `2faTicket` на 5 минут (одноразовый, `login_tickets`) → `/2fa/verify` выдаёт сессию; тикет не принимается как access-токен, повторное использование отклоняется.
 - [x] Резервные коды: одноразовые, HMAC-хеши, повторный ввод отклоняется.
-- [x] E2E: setup/enable/disable, неверный код, тикет вместо токена, повтор кода, вход без 2FA-шага невозможен (31 проверка).
+- [x] E2E: setup/enable/disable, неверный код, тикет вместо токена, повтор тикета и кода, вход без 2FA-шага невозможен (32 проверки).
 
 ## M5 — чек-лист
 
@@ -92,13 +94,16 @@
 - [x] Refresh-токен привязан к клиенту (`sessions."oauthClientId"`): чужой `client_id` получает `invalid_grant` до ротации, confidential-клиент требует секрет и на refresh, секрет сравнивается через `timingSafeEqual`.
 - [x] `GET /.well-known/openid-configuration`, `GET /oauth/jwks.json` (RS256, `OIDC_PRIVATE_KEY` или эфемерный ключ в dev), `GET /oauth/userinfo`.
 - [x] ID-токен RS256 с `iss`/`aud`/`sub`/`email`/`email_verified`/`role`, подпись проверена по JWKS.
-- [x] E2E: регистрация клиентов, discovery, JWKS, полный code-flow с PKCE, 401/400 на неверный verifier и redirect, повтор кода, confidential-клиент, userinfo, refresh (36 проверок).
+- [x] E2E: регистрация клиентов, discovery, JWKS, полный code-flow с PKCE, 401/400 на неверный verifier и redirect, повтор кода, confidential-клиент, userinfo, refresh (39 проверок).
 
-## M7 — чек-лист (следующее)
+## M7 — чек-лист
 
-- [ ] CORS allowlist по `CORS_ORIGINS` вместо `cors()` без ограничений.
-- [ ] Security headers (`X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`, HSTS в проде) и `Cache-Control: no-store` на ответах с токенами.
-- [ ] Структурные логи: JSON-строка на запрос (метод, путь, статус, длительность, requestId), без тел и токенов.
-- [ ] `/metrics`: счётчики запросов и ошибок по маршрутам в формате Prometheus-текста.
-- [ ] Тесты в репозитории (`scripts/e2e.mjs`) и GitHub Actions: `npm ci`, typecheck, build, E2E на сервисном PostgreSQL.
-- [ ] Документация API: `docs/API.md` с эндпоинтами, кодами ошибок и примером OAuth-флоу.
+- [x] CORS allowlist по `CORS_ORIGINS` вместо `cors()` без ограничений: в проде без списка CORS-заголовки не отправляются, в dev открыто для локального фронтенда.
+- [x] Security headers (`X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`, `Cross-Origin-Opener-Policy`, HSTS в проде) и `Cache-Control: no-store` + `Pragma: no-cache` на `/api` и `/oauth`.
+- [x] Структурные логи: JSON-строка на запрос (метод, путь без query, статус, длительность, requestId), без тел и токенов; входящий `X-Request-ID` принимается после валидации, иначе генерируется.
+- [x] `/metrics`: счётчики запросов и суммарной длительности по методу/маршруту/статусу в формате Prometheus; опциональный `METRICS_TOKEN`.
+- [x] Уборка просроченных записей: `sessions`, `auth_tokens`, `oauth_codes`, `login_tickets` чистятся при старте и раз в час (`npm run db:cleanup` для ручного запуска).
+- [x] E2E-наборы в репозитории (`tests/*.mjs`, раннер `npm test`) и GitHub Actions: `npm ci`, typecheck, build, `db:init`, полный E2E на сервисном PostgreSQL.
+- [x] Документация API: `docs/API.md` с эндпоинтами, кодами ошибок, OAuth-флоу и переменными окружения.
+
+Итог: 7 наборов, 196 проверок — 39 + 10 + 27 + 32 + 27 + 39 + 22.

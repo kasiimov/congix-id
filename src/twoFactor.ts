@@ -1,5 +1,6 @@
-import { randomInt } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import pool from './db';
+import { signTwoFactorTicket } from './tokens';
 import { decryptSecret, encryptSecret, hashRecoveryCode } from './crypto';
 import { generateTotpSecret } from './totp';
 
@@ -71,6 +72,31 @@ async function createRecoveryCodes(userId: string): Promise<string[]> {
     ]);
   }
   return codes;
+}
+
+const LOGIN_TICKET_TTL_MS = 5 * 60 * 1000;
+
+/** Issues the short-lived ticket that proves the password step. */
+export async function createLoginTicket(userId: string): Promise<string> {
+  const jti = randomUUID();
+  const expiresAt = new Date(Date.now() + LOGIN_TICKET_TTL_MS);
+  await pool.query('INSERT INTO login_tickets (jti, "userId", "expiresAt") VALUES ($1, $2, $3)', [
+    jti,
+    userId,
+    expiresAt,
+  ]);
+  return signTwoFactorTicket(userId, jti);
+}
+
+/** Single use: a second login with the same ticket is rejected. */
+export async function consumeLoginTicket(jti: string, userId: string): Promise<boolean> {
+  const result = await pool.query(
+    `UPDATE login_tickets SET "usedAt" = now()
+      WHERE jti = $1 AND "userId" = $2 AND "usedAt" IS NULL AND "expiresAt" > now()
+      RETURNING jti`,
+    [jti, userId],
+  );
+  return result.rowCount === 1;
 }
 
 /** A recovery code works once, even inside the same login attempt. */

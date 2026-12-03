@@ -8,7 +8,9 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
+    "test": "node tests/run.mjs",
     "db:init": "node scripts/init-db.js",
+    "db:cleanup": "node -e \"require('./dist/maintenance').cleanupExpired().then(() => process.exit(0))\"",
     "dev": "tsx watch src/index.ts"
   },
   "engines": {

@@ -1,12 +1,15 @@
 import { createApp } from './app';
 import { config } from './config';
 import pool from './db';
+import { startMaintenance } from './maintenance';
 
 const app = createApp();
 
 const server = app.listen(config.port, () => {
   console.log(`[api] Congix ID API listening on port ${config.port}`);
 });
+
+startMaintenance();
 
 let isShuttingDown = false;
 

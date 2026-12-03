@@ -82,6 +82,18 @@ CREATE TABLE IF NOT EXISTS audit_log (
 
 CREATE INDEX IF NOT EXISTS audit_log_created_at_idx ON audit_log ("createdAt" DESC);
 
+-- Tickets for the second login step. A ticket is single-use and short-lived,
+-- so a leaked ticket plus an observed code cannot open a second session.
+CREATE TABLE IF NOT EXISTS login_tickets (
+  jti uuid PRIMARY KEY,
+  "userId" uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  "expiresAt" timestamptz NOT NULL,
+  "usedAt" timestamptz,
+  "createdAt" timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS login_tickets_user_idx ON login_tickets ("userId");
+
 -- OAuth 2.0 clients. Public clients have no secret and must use PKCE.
 CREATE TABLE IF NOT EXISTS oauth_clients (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
