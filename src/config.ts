@@ -47,6 +47,33 @@ if (!Number.isInteger(loginRateLimitMax) || loginRateLimitMax <= 0) {
   throw new Error('LOGIN_RATE_LIMIT_MAX must be a positive number.');
 }
 
+const smtpHost = readEnv('SMTP_HOST');
+const smtpPort = Number(readEnv('SMTP_PORT') ?? 587);
+const mailFrom = readEnv('MAIL_FROM');
+
+if (smtpHost && (!Number.isInteger(smtpPort) || smtpPort <= 0 || smtpPort > 65535)) {
+  throw new Error('SMTP_PORT must be a valid port number.');
+}
+if (smtpHost && !mailFrom) {
+  throw new Error('MAIL_FROM is required when SMTP_HOST is set.');
+}
+if (isProduction && !smtpHost) {
+  throw new Error('SMTP_HOST is required in production, otherwise confirmation and reset emails are not delivered.');
+}
+
+// Express only trusts X-Forwarded-For when this is set; without it the rate
+// limiter would see the proxy address as every client's IP.
+function parseTrustProxy(value: string | undefined): boolean | number | string | null {
+  if (value === undefined) {
+    return null;
+  }
+  if (value === 'true' || value === 'false') {
+    return value === 'true';
+  }
+  const hops = Number(value);
+  return Number.isInteger(hops) && hops >= 0 ? hops : value;
+}
+
 export const config = {
   port,
   appUrl: (readEnv('APP_URL') ?? `http://localhost:${port}`).replace(/\/+$/, ''),
@@ -57,4 +84,15 @@ export const config = {
   rateLimitWindowMs,
   rateLimitMax,
   loginRateLimitMax,
+  isProduction,
+  trustProxy: parseTrustProxy(readEnv('TRUST_PROXY')),
+  mailFrom: mailFrom ?? 'Congix ID <no-reply@localhost>',
+  smtp: smtpHost
+    ? {
+        host: smtpHost,
+        port: smtpPort,
+        user: readEnv('SMTP_USER'),
+        pass: readEnv('SMTP_PASS'),
+      }
+    : null,
 } as const;

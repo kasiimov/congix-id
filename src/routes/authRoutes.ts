@@ -1,7 +1,5 @@
 import { Router } from 'express';
 import {
-  confirmEmailVerification,
-  confirmPasswordReset,
   listUserSessions,
   login,
   logout,
@@ -9,10 +7,14 @@ import {
   me,
   refresh,
   register,
-  requestEmailVerification,
-  requestPasswordReset,
   revokeSession,
 } from '../controllers/authController';
+import {
+  confirmEmailVerification,
+  confirmPasswordReset,
+  requestEmailVerification,
+  requestPasswordReset,
+} from '../controllers/accountController';
 import { requireAuth } from '../middleware/auth';
 import { rateLimit } from '../rateLimit';
 import { config } from '../config';

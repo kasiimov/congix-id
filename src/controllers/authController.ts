@@ -1,16 +1,12 @@
 import { Request, Response } from 'express';
-import bcrypt from 'bcryptjs';
 import jwt, { SignOptions } from 'jsonwebtoken';
 import pool from '../db';
 import { config } from '../config';
 import {
-  parseEmailInput,
   parseLoginInput,
-  parsePasswordResetInput,
   parseRefreshInput,
   parseRegisterInput,
   parseSessionId,
-  parseTokenInput,
 } from '../validation';
 import {
   createSession,
@@ -21,25 +17,10 @@ import {
   rotateSession,
   SessionContext,
 } from '../sessions';
-import { consumeAuthToken, invalidateAuthTokens, issueAuthToken } from '../authTokens';
-import { Mail, sendMail } from '../mailer';
-
-const BCRYPT_ROUNDS = 12;
-// Compared against when the email is unknown, so "no such user" and "wrong
-// password" take the same time and cannot be told apart by timing.
-const UNKNOWN_USER_HASH = bcrypt.hashSync('congix-id-unknown-user', BCRYPT_ROUNDS);
-
-const USER_FIELDS = 'id, email, name, role, ("emailVerifiedAt" IS NOT NULL) AS "emailVerified"';
-const GENERIC_VERIFY_SENT = 'If that address exists, a verification email has been sent.';
-const GENERIC_RESET_SENT = 'If that address exists, a password reset email has been sent.';
-
-interface PublicUser {
-  id: string;
-  email: string;
-  name: string | null;
-  role: string;
-  emailVerified: boolean;
-}
+import { issueAuthToken } from '../authTokens';
+import { sendVerificationEmail } from '../emails';
+import { equalizeFailedLogin, hashPassword, verifyPassword } from '../passwords';
+import { findPublicUser, PublicUser, toPublicUser, USER_FIELDS } from '../users';
 
 interface UserRow extends PublicUser {
   password: string;
@@ -47,16 +28,6 @@ interface UserRow extends PublicUser {
 
 function isUniqueViolation(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === '23505';
-}
-
-function toPublicUser(user: PublicUser): PublicUser {
-  return {
-    id: user.id,
-    email: user.email,
-    name: user.name,
-    role: user.role,
-    emailVerified: user.emailVerified,
-  };
 }
 
 function sessionContext(req: Request): SessionContext {
@@ -71,37 +42,13 @@ function signAccessToken(user: PublicUser, sessionId: string): string {
   );
 }
 
-function verificationMail(email: string, token: string): Mail {
+function tokenResponse(user: PublicUser, sessionId: string, refreshToken: string) {
   return {
-    to: email,
-    subject: 'Confirm your Congix ID email',
-    text: [
-      'Confirm your email address by opening this link:',
-      `${config.appUrl}/verify-email?token=${encodeURIComponent(token)}`,
-      '',
-      'If you did not create this account, you can ignore this email.',
-    ].join('\n'),
+    token: signAccessToken(user, sessionId),
+    refreshToken,
+    expiresIn: config.accessTokenTtl,
+    user,
   };
-}
-
-function passwordResetMail(email: string, token: string): Mail {
-  return {
-    to: email,
-    subject: 'Reset your Congix ID password',
-    text: [
-      'Set a new password by opening this link:',
-      `${config.appUrl}/reset-password?token=${encodeURIComponent(token)}`,
-      '',
-      'The link expires in 30 minutes. If you did not ask for a reset, ignore this email.',
-    ].join('\n'),
-  };
-}
-
-async function findPublicUser(userId: string): Promise<PublicUser | undefined> {
-  const result = await pool.query<PublicUser>(`SELECT ${USER_FIELDS} FROM users WHERE id = $1`, [
-    userId,
-  ]);
-  return result.rows[0];
 }
 
 export async function register(req: Request, res: Response): Promise<void> {
@@ -112,7 +59,7 @@ export async function register(req: Request, res: Response): Promise<void> {
   }
 
   const { email, password, name, role } = parsed.value;
-  const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+  const passwordHash = await hashPassword(password);
 
   let user: PublicUser;
   try {
@@ -132,17 +79,14 @@ export async function register(req: Request, res: Response): Promise<void> {
   }
 
   const session = await createSession(user.id, sessionContext(req));
-  const token = await issueAuthToken(user.id, 'verify_email');
-  if (token) {
-    await sendMail(verificationMail(user.email, token));
+  const verificationToken = await issueAuthToken(user.id, 'verify_email');
+  if (verificationToken) {
+    await sendVerificationEmail(user.email, verificationToken);
   }
 
   res.status(201).json({
     message: 'User registered successfully.',
-    token: signAccessToken(user, session.id),
-    refreshToken: session.refreshToken,
-    expiresIn: config.accessTokenTtl,
-    user,
+    ...tokenResponse(user, session.id, session.refreshToken),
   });
 }
 
@@ -161,24 +105,19 @@ export async function login(req: Request, res: Response): Promise<void> {
   const row = result.rows[0];
 
   if (!row) {
-    await bcrypt.compare(password, UNKNOWN_USER_HASH);
+    await equalizeFailedLogin(password);
     res.status(401).json({ error: 'Invalid email or password.' });
     return;
   }
 
-  if (!(await bcrypt.compare(password, row.password))) {
+  if (!(await verifyPassword(password, row.password))) {
     res.status(401).json({ error: 'Invalid email or password.' });
     return;
   }
 
   const user = toPublicUser(row);
   const session = await createSession(user.id, sessionContext(req));
-  res.json({
-    token: signAccessToken(user, session.id),
-    refreshToken: session.refreshToken,
-    expiresIn: config.accessTokenTtl,
-    user,
-  });
+  res.json(tokenResponse(user, session.id, session.refreshToken));
 }
 
 export async function refresh(req: Request, res: Response): Promise<void> {
@@ -200,12 +139,7 @@ export async function refresh(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  res.json({
-    token: signAccessToken(user, rotated.session.id),
-    refreshToken: rotated.session.refreshToken,
-    expiresIn: config.accessTokenTtl,
-    user,
-  });
+  res.json(tokenResponse(user, rotated.session.id, rotated.session.refreshToken));
 }
 
 export async function logout(req: Request, res: Response): Promise<void> {
@@ -264,97 +198,6 @@ export async function revokeSession(req: Request, res: Response): Promise<void> 
   }
 
   res.status(204).end();
-}
-
-export async function requestEmailVerification(req: Request, res: Response): Promise<void> {
-  const parsed = parseEmailInput(req.body);
-  if (!parsed.ok) {
-    res.status(400).json({ error: parsed.error });
-    return;
-  }
-
-  const result = await pool.query<PublicUser>(`SELECT ${USER_FIELDS} FROM users WHERE email = $1`, [
-    parsed.value.email,
-  ]);
-  const user = result.rows[0];
-
-  if (user && !user.emailVerified) {
-    const token = await issueAuthToken(user.id, 'verify_email');
-    if (token) {
-      await sendMail(verificationMail(user.email, token));
-    }
-  }
-
-  // Same answer whether or not the address is registered.
-  res.status(202).json({ message: GENERIC_VERIFY_SENT });
-}
-
-export async function confirmEmailVerification(req: Request, res: Response): Promise<void> {
-  const parsed = parseTokenInput(req.body);
-  if (!parsed.ok) {
-    res.status(400).json({ error: parsed.error });
-    return;
-  }
-
-  const userId = await consumeAuthToken(parsed.value.token, 'verify_email');
-  if (!userId) {
-    res.status(400).json({ error: 'Invalid or expired token.' });
-    return;
-  }
-
-  await pool.query(
-    'UPDATE users SET "emailVerifiedAt" = COALESCE("emailVerifiedAt", now()), "updatedAt" = now() WHERE id = $1',
-    [userId],
-  );
-  res.json({ message: 'Email confirmed.' });
-}
-
-export async function requestPasswordReset(req: Request, res: Response): Promise<void> {
-  const parsed = parseEmailInput(req.body);
-  if (!parsed.ok) {
-    res.status(400).json({ error: parsed.error });
-    return;
-  }
-
-  const result = await pool.query<PublicUser>(`SELECT ${USER_FIELDS} FROM users WHERE email = $1`, [
-    parsed.value.email,
-  ]);
-  const user = result.rows[0];
-
-  if (user) {
-    const token = await issueAuthToken(user.id, 'reset_password');
-    if (token) {
-      await sendMail(passwordResetMail(user.email, token));
-    }
-  }
-
-  // Same answer whether or not the address is registered.
-  res.status(202).json({ message: GENERIC_RESET_SENT });
-}
-
-export async function confirmPasswordReset(req: Request, res: Response): Promise<void> {
-  const parsed = parsePasswordResetInput(req.body);
-  if (!parsed.ok) {
-    res.status(400).json({ error: parsed.error });
-    return;
-  }
-
-  const userId = await consumeAuthToken(parsed.value.token, 'reset_password');
-  if (!userId) {
-    res.status(400).json({ error: 'Invalid or expired token.' });
-    return;
-  }
-
-  const passwordHash = await bcrypt.hash(parsed.value.password, BCRYPT_ROUNDS);
-  await pool.query('UPDATE users SET password = $1, "updatedAt" = now() WHERE id = $2', [
-    passwordHash,
-    userId,
-  ]);
-  // A reset is a recovery action: every device that was signed in must be out.
-  await revokeAllSessions(userId);
-  await invalidateAuthTokens(userId, 'reset_password');
-
-  res.json({ message: 'Password updated. All sessions were signed out.' });
 }
 
 export async function me(req: Request, res: Response): Promise<void> {

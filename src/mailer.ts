@@ -1,21 +1,45 @@
+import nodemailer, { Transporter } from 'nodemailer';
+import { config } from './config';
+
 export interface Mail {
   to: string;
   subject: string;
   text: string;
 }
 
-const isProduction = process.env.NODE_ENV === 'production';
+let transporter: Transporter | null = null;
 
-/**
- * Development transport: the message is written to the log, so links can be
- * picked up locally. There is no SMTP transport yet, and production must not
- * print token links into logs, so there it only warns that nothing was sent.
- */
+function getTransporter(): Transporter | null {
+  if (!config.smtp) {
+    return null;
+  }
+
+  if (!transporter) {
+    transporter = nodemailer.createTransport({
+      host: config.smtp.host,
+      port: config.smtp.port,
+      secure: config.smtp.port === 465,
+      auth: config.smtp.user ? { user: config.smtp.user, pass: config.smtp.pass } : undefined,
+    });
+  }
+
+  return transporter;
+}
+
 export async function sendMail(mail: Mail): Promise<void> {
-  if (isProduction) {
-    console.warn(`[mail] No SMTP transport configured; message to ${mail.to} was not delivered.`);
+  const transport = getTransporter();
+
+  if (!transport) {
+    // Development transport: the message is written to the log so the link can
+    // be picked up locally. Production without SMTP is rejected by config.
+    console.log(`[mail] to=${mail.to} subject=${JSON.stringify(mail.subject)}\n${mail.text}`);
     return;
   }
 
-  console.log(`[mail] to=${mail.to} subject=${JSON.stringify(mail.subject)}\n${mail.text}`);
+  await transport.sendMail({
+    from: config.mailFrom,
+    to: mail.to,
+    subject: mail.subject,
+    text: mail.text,
+  });
 }

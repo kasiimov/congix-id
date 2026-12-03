@@ -2,11 +2,16 @@ import express, { NextFunction, Request, Response } from 'express';
 import cors from 'cors';
 import authRoutes from './routes/authRoutes';
 import { checkDatabase } from './db';
+import { config } from './config';
 
 export function createApp() {
   const app = express();
 
   app.disable('x-powered-by');
+  if (config.trustProxy !== null) {
+    // Needed behind a proxy, otherwise every client looks like the proxy IP.
+    app.set('trust proxy', config.trustProxy);
+  }
   app.use(cors());
   app.use(express.json({ limit: '100kb' }));
 
