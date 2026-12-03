@@ -1,13 +1,6 @@
 import { Request, Response } from 'express';
-import jwt, { SignOptions } from 'jsonwebtoken';
 import pool from '../db';
-import { config } from '../config';
-import {
-  parseLoginInput,
-  parseRefreshInput,
-  parseRegisterInput,
-  parseSessionId,
-} from '../validation';
+import { parseLoginInput, parseRefreshInput, parseRegisterInput, parseSessionId } from '../validation';
 import {
   createSession,
   listSessions,
@@ -15,40 +8,21 @@ import {
   revokeSessionByToken,
   revokeUserSession,
   rotateSession,
-  SessionContext,
 } from '../sessions';
 import { issueAuthToken } from '../authTokens';
 import { sendVerificationEmail } from '../emails';
 import { equalizeFailedLogin, hashPassword, verifyPassword } from '../passwords';
 import { findPublicUser, PublicUser, toPublicUser, USER_FIELDS } from '../users';
+import { accessTokenResponse, signTwoFactorTicket } from '../tokens';
+import { sessionContext } from '../requestContext';
 
 interface UserRow extends PublicUser {
   password: string;
+  twoFactorEnabled: boolean;
 }
 
 function isUniqueViolation(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === '23505';
-}
-
-function sessionContext(req: Request): SessionContext {
-  return { userAgent: req.get('user-agent') ?? null, ip: req.ip ?? null };
-}
-
-function signAccessToken(user: PublicUser, sessionId: string): string {
-  return jwt.sign(
-    { userId: user.id, email: user.email, role: user.role, sid: sessionId },
-    config.jwtSecret,
-    { expiresIn: config.accessTokenTtl as SignOptions['expiresIn'] },
-  );
-}
-
-function tokenResponse(user: PublicUser, sessionId: string, refreshToken: string) {
-  return {
-    token: signAccessToken(user, sessionId),
-    refreshToken,
-    expiresIn: config.accessTokenTtl,
-    user,
-  };
 }
 
 export async function register(req: Request, res: Response): Promise<void> {
@@ -86,7 +60,7 @@ export async function register(req: Request, res: Response): Promise<void> {
 
   res.status(201).json({
     message: 'User registered successfully.',
-    ...tokenResponse(user, session.id, session.refreshToken),
+    ...accessTokenResponse(user, session.id, session.refreshToken),
   });
 }
 
@@ -99,7 +73,8 @@ export async function login(req: Request, res: Response): Promise<void> {
 
   const { email, password } = parsed.value;
   const result = await pool.query<UserRow>(
-    `SELECT password, ${USER_FIELDS} FROM users WHERE email = $1`,
+    `SELECT password, ("totpEnabledAt" IS NOT NULL) AS "twoFactorEnabled", ${USER_FIELDS}
+       FROM users WHERE email = $1`,
     [email],
   );
   const row = result.rows[0];
@@ -116,8 +91,14 @@ export async function login(req: Request, res: Response): Promise<void> {
   }
 
   const user = toPublicUser(row);
+  if (row.twoFactorEnabled) {
+    // No session yet: the password only bought a short-lived ticket.
+    res.json({ twoFactorRequired: true, ticket: signTwoFactorTicket(user.id) });
+    return;
+  }
+
   const session = await createSession(user.id, sessionContext(req));
-  res.json(tokenResponse(user, session.id, session.refreshToken));
+  res.json(accessTokenResponse(user, session.id, session.refreshToken));
 }
 
 export async function refresh(req: Request, res: Response): Promise<void> {
@@ -139,7 +120,7 @@ export async function refresh(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  res.json(tokenResponse(user, rotated.session.id, rotated.session.refreshToken));
+  res.json(accessTokenResponse(user, rotated.session.id, rotated.session.refreshToken));
 }
 
 export async function logout(req: Request, res: Response): Promise<void> {

@@ -6,12 +6,16 @@ CREATE TABLE IF NOT EXISTS users (
   name text,
   role text NOT NULL DEFAULT 'student' CHECK (role IN ('student', 'teacher', 'admin')),
   "emailVerifiedAt" timestamptz,
+  "totpSecret" text,
+  "totpEnabledAt" timestamptz,
   "createdAt" timestamptz NOT NULL DEFAULT now(),
   "updatedAt" timestamptz NOT NULL DEFAULT now()
 );
 
--- Older databases created users before email verification existed.
+-- Older databases created users before email verification and 2FA existed.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS "emailVerifiedAt" timestamptz;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS "totpSecret" text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS "totpEnabledAt" timestamptz;
 
 CREATE INDEX IF NOT EXISTS users_role_idx ON users (role);
 
@@ -44,3 +48,15 @@ CREATE TABLE IF NOT EXISTS auth_tokens (
 );
 
 CREATE INDEX IF NOT EXISTS auth_tokens_user_purpose_idx ON auth_tokens ("userId", purpose);
+
+-- Recovery codes for 2FA. Same idea as refresh tokens: only a hash is stored,
+-- and a code is marked used rather than deleted.
+CREATE TABLE IF NOT EXISTS recovery_codes (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  "userId" uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  "codeHash" text NOT NULL,
+  "usedAt" timestamptz,
+  "createdAt" timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS recovery_codes_user_idx ON recovery_codes ("userId");

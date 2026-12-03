@@ -15,6 +15,12 @@ import {
   requestEmailVerification,
   requestPasswordReset,
 } from '../controllers/accountController';
+import {
+  disableTwoFactor,
+  enableTwoFactor,
+  setupTwoFactor,
+  verifyTwoFactor,
+} from '../controllers/twoFactorController';
 import { requireAuth } from '../middleware/auth';
 import { rateLimit } from '../rateLimit';
 import { config } from '../config';
@@ -49,6 +55,10 @@ router.post('/verify-email/request', ipLimit, requestEmailVerification);
 router.post('/verify-email/confirm', confirmEmailVerification);
 router.post('/password/reset/request', ipLimit, requestPasswordReset);
 router.post('/password/reset/confirm', confirmPasswordReset);
+router.post('/2fa/verify', ipLimit, verifyTwoFactor);
+router.post('/2fa/setup', requireAuth, setupTwoFactor);
+router.post('/2fa/enable', requireAuth, enableTwoFactor);
+router.post('/2fa/disable', requireAuth, disableTwoFactor);
 router.get('/me', requireAuth, me);
 router.get('/sessions', requireAuth, listUserSessions);
 router.delete('/sessions/:id', requireAuth, revokeSession);

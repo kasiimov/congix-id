@@ -147,6 +147,67 @@ export function parseSessionId(value: unknown): string | null {
   return typeof value === 'string' && UUID_PATTERN.test(value) ? value : null;
 }
 
+export interface TwoFactorCodeInput {
+  code: string;
+}
+
+export interface TwoFactorVerifyInput {
+  ticket: string;
+  code: string;
+}
+
+export interface TwoFactorDisableInput {
+  password: string;
+  code: string;
+}
+
+const MAX_CODE_LENGTH = 32;
+const MAX_TICKET_LENGTH = 4096;
+
+function readCode(body: unknown): string {
+  return (readString(asObject(body), 'code') ?? '').trim();
+}
+
+function invalidCode(code: string): boolean {
+  return !code || code.length > MAX_CODE_LENGTH;
+}
+
+export function parseTwoFactorCodeInput(body: unknown): ParseResult<TwoFactorCodeInput> {
+  const code = readCode(body);
+  if (invalidCode(code)) {
+    return invalid('code is required.');
+  }
+  return { ok: true, value: { code } };
+}
+
+export function parseTwoFactorVerifyInput(body: unknown): ParseResult<TwoFactorVerifyInput> {
+  const input = asObject(body);
+  const ticket = (readString(input, 'ticket') ?? '').trim();
+  const code = readCode(input);
+
+  if (!ticket || ticket.length > MAX_TICKET_LENGTH) {
+    return invalid('ticket is required.');
+  }
+  if (invalidCode(code)) {
+    return invalid('code is required.');
+  }
+  return { ok: true, value: { ticket, code } };
+}
+
+export function parseTwoFactorDisableInput(body: unknown): ParseResult<TwoFactorDisableInput> {
+  const input = asObject(body);
+  const password = readString(input, 'password') ?? '';
+  const code = readCode(input);
+
+  if (!password) {
+    return invalid('Password is required.');
+  }
+  if (invalidCode(code)) {
+    return invalid('code is required.');
+  }
+  return { ok: true, value: { password, code } };
+}
+
 export function parseLoginInput(body: unknown): ParseResult<LoginInput> {
   const input = asObject(body);
   const email = normalizeEmail(readString(input, 'email'));

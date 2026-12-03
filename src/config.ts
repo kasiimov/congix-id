@@ -22,6 +22,11 @@ if (!jwtSecret) {
   console.warn('[config] JWT_SECRET is not set; using an insecure development-only secret.');
 }
 
+const dataEncryptionKey = readEnv('DATA_ENCRYPTION_KEY') ?? jwtSecret;
+if (isProduction && !readEnv('DATA_ENCRYPTION_KEY')) {
+  console.warn('[config] DATA_ENCRYPTION_KEY is not set; TOTP secrets are encrypted with JWT_SECRET.');
+}
+
 const port = Number(readEnv('PORT') ?? 4000);
 if (!Number.isInteger(port) || port <= 0 || port > 65535) {
   throw new Error('PORT must be a valid port number.');
@@ -79,6 +84,7 @@ export const config = {
   appUrl: (readEnv('APP_URL') ?? `http://localhost:${port}`).replace(/\/+$/, ''),
   databaseUrl,
   jwtSecret: jwtSecret ?? 'congix-id-insecure-development-secret',
+  dataEncryptionKey: dataEncryptionKey ?? 'congix-id-insecure-development-secret',
   accessTokenTtl: readEnv('ACCESS_TOKEN_TTL') ?? '15m',
   refreshTokenTtlDays,
   rateLimitWindowMs,
