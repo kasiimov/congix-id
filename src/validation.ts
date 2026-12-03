@@ -50,11 +50,9 @@ export function parseRegisterInput(body: unknown): ParseResult<RegisterInput> {
   if (!email || email.length > MAX_EMAIL_LENGTH || !EMAIL_PATTERN.test(email)) {
     return invalid('A valid email address is required.');
   }
-  if (password.length < MIN_PASSWORD_LENGTH) {
-    return invalid(`Password must be at least ${MIN_PASSWORD_LENGTH} characters long.`);
-  }
-  if (Buffer.byteLength(password, 'utf8') > MAX_PASSWORD_BYTES) {
-    return invalid(`Password must be at most ${MAX_PASSWORD_BYTES} bytes long.`);
+  const passwordError = validatePassword(password);
+  if (passwordError) {
+    return invalid(passwordError);
   }
   if (name.length > MAX_NAME_LENGTH) {
     return invalid(`Name must be at most ${MAX_NAME_LENGTH} characters long.`);
@@ -71,6 +69,66 @@ export function parseRegisterInput(body: unknown): ParseResult<RegisterInput> {
 
 export interface RefreshInput {
   refreshToken: string;
+}
+
+export interface EmailInput {
+  email: string;
+}
+
+export interface TokenInput {
+  token: string;
+}
+
+export interface PasswordResetInput {
+  token: string;
+  password: string;
+}
+
+function validatePassword(password: string): string | null {
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    return `Password must be at least ${MIN_PASSWORD_LENGTH} characters long.`;
+  }
+  if (Buffer.byteLength(password, 'utf8') > MAX_PASSWORD_BYTES) {
+    return `Password must be at most ${MAX_PASSWORD_BYTES} bytes long.`;
+  }
+  return null;
+}
+
+export function parseEmailInput(body: unknown): ParseResult<EmailInput> {
+  const email = normalizeEmail(readString(asObject(body), 'email'));
+
+  if (!email || email.length > MAX_EMAIL_LENGTH || !EMAIL_PATTERN.test(email)) {
+    return invalid('A valid email address is required.');
+  }
+
+  return { ok: true, value: { email } };
+}
+
+export function parseTokenInput(body: unknown): ParseResult<TokenInput> {
+  const token = (readString(asObject(body), 'token') ?? '').trim();
+
+  if (!token || token.length > 200) {
+    return invalid('token is required.');
+  }
+
+  return { ok: true, value: { token } };
+}
+
+export function parsePasswordResetInput(body: unknown): ParseResult<PasswordResetInput> {
+  const input = asObject(body);
+  const token = (readString(input, 'token') ?? '').trim();
+  const password = readString(input, 'password') ?? '';
+
+  if (!token || token.length > 200) {
+    return invalid('token is required.');
+  }
+
+  const passwordError = validatePassword(password);
+  if (passwordError) {
+    return invalid(passwordError);
+  }
+
+  return { ok: true, value: { token, password } };
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

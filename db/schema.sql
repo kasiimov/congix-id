@@ -5,9 +5,13 @@ CREATE TABLE IF NOT EXISTS users (
   password text NOT NULL,
   name text,
   role text NOT NULL DEFAULT 'student' CHECK (role IN ('student', 'teacher', 'admin')),
+  "emailVerifiedAt" timestamptz,
   "createdAt" timestamptz NOT NULL DEFAULT now(),
   "updatedAt" timestamptz NOT NULL DEFAULT now()
 );
+
+-- Older databases created users before email verification existed.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS "emailVerifiedAt" timestamptz;
 
 CREATE INDEX IF NOT EXISTS users_role_idx ON users (role);
 
@@ -26,3 +30,17 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 
 CREATE INDEX IF NOT EXISTS sessions_user_id_idx ON sessions ("userId");
+
+-- Single-use tokens for email confirmation and password reset. Stored hashed
+-- and marked used instead of deleted, so a replay is always rejected.
+CREATE TABLE IF NOT EXISTS auth_tokens (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  "userId" uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  purpose text NOT NULL CHECK (purpose IN ('verify_email', 'reset_password')),
+  "tokenHash" text NOT NULL UNIQUE,
+  "expiresAt" timestamptz NOT NULL,
+  "usedAt" timestamptz,
+  "createdAt" timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS auth_tokens_user_purpose_idx ON auth_tokens ("userId", purpose);

@@ -1,5 +1,7 @@
 import { Router } from 'express';
 import {
+  confirmEmailVerification,
+  confirmPasswordReset,
   listUserSessions,
   login,
   logout,
@@ -7,6 +9,8 @@ import {
   me,
   refresh,
   register,
+  requestEmailVerification,
+  requestPasswordReset,
   revokeSession,
 } from '../controllers/authController';
 import { requireAuth } from '../middleware/auth';
@@ -39,6 +43,10 @@ router.post('/login', ipLimit, loginAccountLimit, login);
 router.post('/refresh', ipLimit, refresh);
 router.post('/logout', logout);
 router.post('/logout-all', requireAuth, logoutAll);
+router.post('/verify-email/request', ipLimit, requestEmailVerification);
+router.post('/verify-email/confirm', confirmEmailVerification);
+router.post('/password/reset/request', ipLimit, requestPasswordReset);
+router.post('/password/reset/confirm', confirmPasswordReset);
 router.get('/me', requireAuth, me);
 router.get('/sessions', requireAuth, listUserSessions);
 router.delete('/sessions/:id', requireAuth, revokeSession);

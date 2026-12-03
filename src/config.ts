@@ -49,6 +49,7 @@ if (!Number.isInteger(loginRateLimitMax) || loginRateLimitMax <= 0) {
 
 export const config = {
   port,
+  appUrl: (readEnv('APP_URL') ?? `http://localhost:${port}`).replace(/\/+$/, ''),
   databaseUrl,
   jwtSecret: jwtSecret ?? 'congix-id-insecure-development-secret',
   accessTokenTtl: readEnv('ACCESS_TOKEN_TTL') ?? '15m',
