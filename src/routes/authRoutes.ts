@@ -10,12 +10,33 @@ import {
   revokeSession,
 } from '../controllers/authController';
 import { requireAuth } from '../middleware/auth';
+import { rateLimit } from '../rateLimit';
+import { config } from '../config';
 
 const router = Router();
 
-router.post('/register', register);
-router.post('/login', login);
-router.post('/refresh', refresh);
+const ipLimit = rateLimit({
+  scope: 'auth-ip',
+  windowMs: config.rateLimitWindowMs,
+  max: config.rateLimitMax,
+  key: (req) => req.ip ?? 'unknown',
+});
+
+// Per account, not just per IP: guessing one password must not lock out other
+// users, and many IPs against one account are still stopped.
+const loginAccountLimit = rateLimit({
+  scope: 'login-ip-account',
+  windowMs: config.rateLimitWindowMs,
+  max: config.loginRateLimitMax,
+  key: (req) => {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    return `${req.ip ?? 'unknown'}|${email}`;
+  },
+});
+
+router.post('/register', ipLimit, register);
+router.post('/login', ipLimit, loginAccountLimit, login);
+router.post('/refresh', ipLimit, refresh);
 router.post('/logout', logout);
 router.post('/logout-all', requireAuth, logoutAll);
 router.get('/me', requireAuth, me);

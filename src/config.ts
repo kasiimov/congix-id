@@ -32,10 +32,28 @@ if (!Number.isInteger(refreshTokenTtlDays) || refreshTokenTtlDays <= 0) {
   throw new Error('REFRESH_TOKEN_TTL_DAYS must be a positive number of days.');
 }
 
+const rateLimitWindowMs = Number(readEnv('RATE_LIMIT_WINDOW_MS') ?? 15 * 60 * 1000);
+if (!Number.isInteger(rateLimitWindowMs) || rateLimitWindowMs < 1000) {
+  throw new Error('RATE_LIMIT_WINDOW_MS must be at least 1000 milliseconds.');
+}
+
+const rateLimitMax = Number(readEnv('RATE_LIMIT_MAX') ?? 30);
+if (!Number.isInteger(rateLimitMax) || rateLimitMax <= 0) {
+  throw new Error('RATE_LIMIT_MAX must be a positive number.');
+}
+
+const loginRateLimitMax = Number(readEnv('LOGIN_RATE_LIMIT_MAX') ?? 10);
+if (!Number.isInteger(loginRateLimitMax) || loginRateLimitMax <= 0) {
+  throw new Error('LOGIN_RATE_LIMIT_MAX must be a positive number.');
+}
+
 export const config = {
   port,
   databaseUrl,
   jwtSecret: jwtSecret ?? 'congix-id-insecure-development-secret',
   accessTokenTtl: readEnv('ACCESS_TOKEN_TTL') ?? '15m',
   refreshTokenTtlDays,
+  rateLimitWindowMs,
+  rateLimitMax,
+  loginRateLimitMax,
 } as const;

@@ -15,6 +15,9 @@ import {
 } from '../sessions';
 
 const BCRYPT_ROUNDS = 12;
+// Compared against when the email is unknown, so "no such user" and "wrong
+// password" take the same time and cannot be told apart by timing.
+const UNKNOWN_USER_HASH = bcrypt.hashSync('congix-id-unknown-user', BCRYPT_ROUNDS);
 
 interface PublicUser {
   id: string;
@@ -105,7 +108,13 @@ export async function login(req: Request, res: Response): Promise<void> {
   );
   const row = result.rows[0];
 
-  if (!row || !(await bcrypt.compare(password, row.password))) {
+  if (!row) {
+    await bcrypt.compare(password, UNKNOWN_USER_HASH);
+    res.status(401).json({ error: 'Invalid email or password.' });
+    return;
+  }
+
+  if (!(await bcrypt.compare(password, row.password))) {
     res.status(401).json({ error: 'Invalid email or password.' });
     return;
   }
