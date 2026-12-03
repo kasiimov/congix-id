@@ -11,7 +11,7 @@
 | M3 | Почта | подтверждение email и сброс пароля: одноразовые токены (хеш в БД, TTL, cooldown), общий ответ на неизвестный адрес, сброс пароля отзывает все сессии, отправка через SMTP | готово, E2E 27/27 (доставка проверена SMTP-сервером) |
 | M4 | 2FA | TOTP (RFC 6238) без зависимостей, секрет шифруется в БД, резервные коды хешами, двухшаговый логин через короткоживущий ticket | готово, E2E 31/31 |
 | M5 | Роли и скоупы | `scopes` в токене, роли читаются из БД на каждом запросе, `requireScope`, админ-эндпоинты (пользователи, роли, блокировка), аудит | готово, E2E 27/27 |
-| M6 | OAuth 2.0 / OIDC | реестр клиентов, authorization code + PKCE, `/oauth/token`, `/.well-known/openid-configuration`, JWKS, `userinfo` | готово, E2E 36/36 |
+| M6 | OAuth 2.0 / OIDC | реестр клиентов, authorization code + PKCE, `/oauth/token`, `/.well-known/openid-configuration`, JWKS, `userinfo` | готово, E2E 39/39 |
 | M7 | Эксплуатация | allowlist CORS, security headers, структурные логи, метрики, тесты и CI, документация API | следующее |
 
 ## Устройство кода
@@ -89,6 +89,7 @@
 - [x] `POST /api/admin/oauth/clients` под скоупом `admin:clients`: public-клиенты без секрета и confidential с секретом (хранится хеш).
 - [x] `GET /oauth/authorize`: только `response_type=code`, PKCE S256, точное совпадение `redirect_uri`, `state`, проверка запрошенных скоупов.
 - [x] `POST /oauth/token`: `authorization_code` (одноразовый код, проверка PKCE и redirect_uri, секрет для confidential) и `refresh_token` с ротацией.
+- [x] Refresh-токен привязан к клиенту (`sessions."oauthClientId"`): чужой `client_id` получает `invalid_grant` до ротации, confidential-клиент требует секрет и на refresh, секрет сравнивается через `timingSafeEqual`.
 - [x] `GET /.well-known/openid-configuration`, `GET /oauth/jwks.json` (RS256, `OIDC_PRIVATE_KEY` или эфемерный ключ в dev), `GET /oauth/userinfo`.
 - [x] ID-токен RS256 с `iss`/`aud`/`sub`/`email`/`email_verified`/`role`, подпись проверена по JWKS.
 - [x] E2E: регистрация клиентов, discovery, JWKS, полный code-flow с PKCE, 401/400 на неверный verifier и redirect, повтор кода, confidential-клиент, userinfo, refresh (36 проверок).

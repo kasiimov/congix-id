@@ -32,8 +32,13 @@ CREATE TABLE IF NOT EXISTS sessions (
   "createdAt" timestamptz NOT NULL DEFAULT now(),
   "lastUsedAt" timestamptz NOT NULL DEFAULT now(),
   "expiresAt" timestamptz NOT NULL,
-  "revokedAt" timestamptz
+  "revokedAt" timestamptz,
+  -- Set when the session was created by an OAuth client, so its refresh token
+  -- cannot be redeemed by another client.
+  "oauthClientId" text
 );
+
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS "oauthClientId" text;
 
 CREATE INDEX IF NOT EXISTS sessions_user_id_idx ON sessions ("userId");
 

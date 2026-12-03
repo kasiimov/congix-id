@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import pool from './db';
 
 const CODE_BYTES = 32;
@@ -21,6 +21,13 @@ export interface CreateClientInput {
 
 export function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex');
+}
+
+/** Constant-time comparison of a presented secret with a stored hash. */
+export function matchesHash(secret: string, expectedHash: string): boolean {
+  const actual = Buffer.from(sha256(secret), 'hex');
+  const expected = Buffer.from(expectedHash, 'hex');
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
 /** PKCE S256: BASE64URL(SHA256(verifier)) must equal the stored challenge. */

@@ -1,11 +1,11 @@
 import { Request, Response } from 'express';
 import { config } from '../config';
-import { createSession, rotateSession } from '../sessions';
+import { createSession, findRefreshSession, rotateSession } from '../sessions';
 import { sessionContext } from '../requestContext';
 import { signAccessToken } from '../tokens';
 import { findPublicUser, isUserBlocked, PublicUser } from '../users';
 import { signIdToken } from '../oidc';
-import { consumeCode, findClient, issueCode, sha256, verifyPkce } from '../oauth';
+import { consumeCode, findClient, issueCode, matchesHash, verifyPkce } from '../oauth';
 
 function readParam(value: unknown): string | null {
   return typeof value === 'string' && value.trim() !== '' ? value : null;
@@ -136,7 +136,7 @@ export async function token(req: Request, res: Response): Promise<void> {
     }
     if (client.secretHash) {
       const provided = readParam(body.client_secret);
-      if (!provided || sha256(provided) !== client.secretHash) {
+      if (!provided || !matchesHash(provided, client.secretHash)) {
         oauthError(res, 401, 'invalid_client');
         return;
       }
@@ -159,7 +159,7 @@ export async function token(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    const session = await createSession(user.id, sessionContext(req));
+    const session = await createSession(user.id, sessionContext(req), client.clientId);
     res.json(tokenPayload(user, session.id, session.refreshToken, client.clientId, consumed.scopes));
     return;
   }
@@ -175,6 +175,21 @@ export async function token(req: Request, res: Response): Promise<void> {
     const client = await findClient(clientId);
     if (!client) {
       oauthError(res, 400, 'invalid_client');
+      return;
+    }
+    if (client.secretHash) {
+      const provided = readParam(body.client_secret);
+      if (!provided || !matchesHash(provided, client.secretHash)) {
+        oauthError(res, 401, 'invalid_client');
+        return;
+      }
+    }
+
+    // Checked before rotating: a token presented for another client must not
+    // burn the legitimate client's refresh token.
+    const existing = await findRefreshSession(refreshToken);
+    if (!existing || existing.oauthClientId !== client.clientId) {
+      oauthError(res, 400, 'invalid_grant');
       return;
     }
 

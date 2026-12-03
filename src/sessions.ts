@@ -43,20 +43,48 @@ function normalizeUserAgent(value: string | null | undefined): string | null {
   return trimmed ? trimmed.slice(0, USER_AGENT_MAX_LENGTH) : null;
 }
 
-function insertSession(client: { query: typeof pool.query }, userId: string, context: SessionContext) {
+function insertSession(
+  client: { query: typeof pool.query },
+  userId: string,
+  context: SessionContext,
+  oauthClientId: string | null = null,
+) {
   const refreshToken = newRefreshToken();
   const expiresAt = refreshExpiry();
   const query = client.query<{ id: string }>(
-    `INSERT INTO sessions ("userId", "refreshTokenHash", "userAgent", ip, "expiresAt")
-     VALUES ($1, $2, $3, $4, $5)
+    `INSERT INTO sessions ("userId", "refreshTokenHash", "userAgent", ip, "expiresAt", "oauthClientId")
+     VALUES ($1, $2, $3, $4, $5, $6)
      RETURNING id`,
-    [userId, hashToken(refreshToken), normalizeUserAgent(context.userAgent), context.ip ?? null, expiresAt],
+    [
+      userId,
+      hashToken(refreshToken),
+      normalizeUserAgent(context.userAgent),
+      context.ip ?? null,
+      expiresAt,
+      oauthClientId,
+    ],
   );
   return query.then((result) => ({ id: result.rows[0].id, refreshToken, expiresAt }));
 }
 
-export async function createSession(userId: string, context: SessionContext = {}): Promise<CreatedSession> {
-  return insertSession(pool, userId, context);
+export async function createSession(
+  userId: string,
+  context: SessionContext = {},
+  oauthClientId: string | null = null,
+): Promise<CreatedSession> {
+  return insertSession(pool, userId, context, oauthClientId);
+}
+
+/** Lets the token endpoint reject a refresh token used with the wrong client. */
+export async function findRefreshSession(
+  refreshToken: string,
+): Promise<{ userId: string; oauthClientId: string | null } | null> {
+  const result = await pool.query<{ userId: string; oauthClientId: string | null }>(
+    `SELECT "userId", "oauthClientId" FROM sessions
+      WHERE "refreshTokenHash" = $1 AND "revokedAt" IS NULL AND "expiresAt" > now()`,
+    [hashToken(refreshToken)],
+  );
+  return result.rows[0] ?? null;
 }
 
 /**
@@ -70,8 +98,8 @@ export async function rotateSession(
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const current = await client.query<{ id: string; userId: string }>(
-      `SELECT id, "userId" FROM sessions
+    const current = await client.query<{ id: string; userId: string; oauthClientId: string | null }>(
+      `SELECT id, "userId", "oauthClientId" FROM sessions
         WHERE "refreshTokenHash" = $1 AND "revokedAt" IS NULL AND "expiresAt" > now()
         FOR UPDATE`,
       [hashToken(refreshToken)],
@@ -86,7 +114,8 @@ export async function rotateSession(
       'UPDATE sessions SET "revokedAt" = now(), "lastUsedAt" = now() WHERE id = $1',
       [row.id],
     );
-    const session = await insertSession(client, row.userId, context);
+    // Rotation keeps the OAuth client binding, so a session cannot change owner.
+    const session = await insertSession(client, row.userId, context, row.oauthClientId);
     await client.query('COMMIT');
     return { userId: row.userId, session };
   } catch (error) {
