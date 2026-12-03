@@ -21,6 +21,17 @@ export function signAccessToken(user: PublicUser, sessionId: string): string {
   );
 }
 
+/**
+ * Machine token for the client_credentials grant: no user and no session, so
+ * it is never accepted on user endpoints. Its role is limited to the scopes
+ * granted to the client.
+ */
+export function signClientToken(clientId: string, scopes: string[]): string {
+  return jwt.sign({ typ: 'client', clientId, scopes }, config.jwtSecret, {
+    expiresIn: config.accessTokenTtl as SignOptions['expiresIn'],
+  });
+}
+
 export interface TokenResponse {
   token: string;
   refreshToken: string;

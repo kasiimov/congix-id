@@ -16,6 +16,9 @@ export async function cleanupExpired(): Promise<void> {
     await pool.query(`DELETE FROM auth_tokens WHERE "expiresAt" < now() - interval '7 days'`);
     await pool.query(`DELETE FROM oauth_codes WHERE "expiresAt" < now() - interval '1 day'`);
     await pool.query(`DELETE FROM login_tickets WHERE "expiresAt" < now() - interval '1 day'`);
+    await pool.query(
+      `DELETE FROM rate_limit_buckets WHERE "windowStart" < now() - interval '1 day'`,
+    );
   } catch (error) {
     console.error('[maintenance] Cleanup failed:', error instanceof Error ? error.message : error);
   }

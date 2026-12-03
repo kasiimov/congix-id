@@ -2,6 +2,8 @@
 
 Базовый URL — значение `APP_URL` (локально `http://localhost:4000`). Тела запросов и ответов — JSON, кроме `/oauth/token`, который принимает и `application/x-www-form-urlencoded`.
 
+Лимиты попыток хранятся в PostgreSQL (`rate_limit_buckets`), поэтому несколько инстансов API делят один бюджет; в памяти остаётся только режим `RATE_LIMIT_STORE=memory`.
+
 Аутентификация — `Authorization: Bearer <access token>`. Access-токен живёт `ACCESS_TOKEN_TTL` (по умолчанию 15 минут) и привязан к сессии: отзыв сессии делает его недействительным сразу, без ожидания истечения.
 
 Каждый ответ содержит `X-Request-ID` (входящий заголовок принимается, если он состоит из `[A-Za-z0-9._-]` до 64 символов). Ответы под `/api` и `/oauth` отдаются с `Cache-Control: no-store`.
@@ -95,11 +97,25 @@ TOTP (RFC 6238), 6 цифр, шаг 30 секунд, окно ±1 шаг.
 |---|---|
 | `GET /.well-known/openid-configuration` | Discovery: issuer, endpoints, поддерживаемые flow, алгоритмы |
 | `GET /oauth/jwks.json` | Публичные ключи подписи (RS256) |
-| `GET /oauth/authorize` | Authorization code + PKCE S256, требует Bearer-токен пользователя |
-| `POST /oauth/token` | `authorization_code` и `refresh_token` |
+| `GET /oauth/authorize`, `POST /oauth/authorize` | Authorization code + PKCE S256, требует Bearer-токен пользователя; согласие выдаётся отдельным шагом |
+| `POST /oauth/token` | `authorization_code`, `refresh_token` и `client_credentials` |
 | `GET /oauth/userinfo` | Claims по access-токену |
 
 Параметры `/oauth/authorize`: `client_id`, `redirect_uri` (точное совпадение с зарегистрированным), `response_type=code`, `code_challenge`, `code_challenge_method=S256`, `state?`, `scope?` (подмножество скоупов клиента). Успех — `302` на `redirect_uri` с `code` и `state`; после проверки redirect URI ошибки тоже возвращаются редиректом (`error`, `error_description`).
+
+### Согласие пользователя
+
+Если пользователь ещё не давал этому клиенту запрошенные скоупы, `/oauth/authorize` не выдаёт код, а отвечает `200`:
+
+```json
+{
+  "consent_required": true,
+  "client": { "client_id": "congix_…", "name": "Public app" },
+  "scopes": ["openid", "email", "profile"]
+}
+```
+
+Фронтенд показывает экран согласия и повторяет тот же запрос с `decision=allow` или `decision=deny`; разрешённые скоупы запоминаются в `oauth_grants`, и следующие авторизации этого клиента проходят без экрана. Отказ — редирект с `error=access_denied`. При `prompt=none` без выданного согласия — редирект с `error=consent_required` (как требует OIDC).
 
 Обмен кода:
 
@@ -114,6 +130,10 @@ curl -X POST "$APP_URL/oauth/token" \
 ```
 
 Ответ: `access_token`, `token_type: "Bearer"`, `expires_in`, `refresh_token`, `scope` и `id_token` при скоупе `openid`. Код одноразовый и живёт 5 минут; refresh-токен привязан к `client_id` и ротируется. Public-клиенты не имеют секрета и обязаны использовать PKCE, confidential — передают `client_secret` и при обмене кода, и при refresh.
+
+### client_credentials
+
+Только для confidential-клиентов: `grant_type=client_credentials`, `client_id`, `client_secret`, `scope?` (по умолчанию все скоупы клиента). Ответ — `access_token`, `token_type`, `expires_in`, `scope`, без refresh-токена и без `id_token`. Такой токен действует только в `/oauth/userinfo` (возвращает `sub` = `client_id`); пользовательские эндпоинты его отклоняют. Public-клиент получает `unauthorized_client`, скоуп вне списка клиента — `invalid_scope`. Токен живёт до истечения `ACCESS_TOKEN_TTL`; отозвать его досрочно можно только удалив клиента.
 
 ## Служебные эндпоинты
 
@@ -134,6 +154,7 @@ curl -X POST "$APP_URL/oauth/token" \
 | `DATA_ENCRYPTION_KEY` | Шифрование TOTP-секретов; при отсутствии берётся `JWT_SECRET` |
 | `ACCESS_TOKEN_TTL`, `REFRESH_TOKEN_TTL_DAYS` | Время жизни токенов (15 минут, 30 дней) |
 | `RATE_LIMIT_WINDOW_MS`, `RATE_LIMIT_MAX`, `LOGIN_RATE_LIMIT_MAX` | Лимиты попыток |
+| `RATE_LIMIT_STORE` | `postgres` (по умолчанию: счётчики в `rate_limit_buckets`, общие для всех инстансов) или `memory` (только для одного процесса) |
 | `TRUST_PROXY` | Число хопов прокси или подсеть для корректного IP |
 | `CORS_ORIGINS` | Список origin через запятую; в production без него CORS-заголовки не отправляются |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | Отправка писем; в production `SMTP_HOST` обязателен |

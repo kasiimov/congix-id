@@ -3,6 +3,7 @@ import { openSync, existsSync, mkdtempSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import pg from 'pg';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const API_PORT = Number(process.env.E2E_API_PORT ?? 4111);
@@ -119,6 +120,12 @@ const suites = [
 let failed = 0;
 
 try {
+  // Counters live in the database now; a reused database must start clean.
+  const admin = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await admin.connect();
+  await admin.query('DELETE FROM rate_limit_buckets');
+  await admin.end();
+
   start('tests/fake-smtp.mjs', { MAIL_LOG: mailLog, SMTP_PORT: String(SMTP_PORT) }, smtpLog);
   await waitForPort(SMTP_PORT);
   console.log(`fake SMTP listening on ${SMTP_PORT}`);
@@ -127,7 +134,7 @@ try {
   await waitForHttp(`${sharedEnv.BASE_URL}/health`);
   console.log(`API listening on ${API_PORT}`);
 
-  start('dist/index.js', { ...apiEnv, PORT: String(RATE_PORT), RATE_LIMIT_MAX: '20', LOGIN_RATE_LIMIT_MAX: '3', RATE_LIMIT_WINDOW_MS: '600000' }, rateLog);
+  start('dist/index.js', { ...apiEnv, PORT: String(RATE_PORT), RATE_LIMIT_MAX: '60', LOGIN_RATE_LIMIT_MAX: '3', RATE_LIMIT_WINDOW_MS: '600000' }, rateLog);
   await waitForHttp(`${sharedEnv.RATE_LIMIT_BASE_URL}/health`);
   console.log(`rate-limit API listening on ${RATE_PORT}`);
 

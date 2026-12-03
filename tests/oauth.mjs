@@ -46,6 +46,7 @@ check('discovery 200', discovery.status === 200, discovery.data);
 check('discovery issuer', discovery.data?.issuer === 'http://127.0.0.1:4111', discovery.data?.issuer);
 check('discovery endpoints', String(discovery.data?.authorization_endpoint).endsWith('/oauth/authorize') && String(discovery.data?.jwks_uri).endsWith('/oauth/jwks.json'));
 check('discovery PKCE + RS256', (discovery.data?.code_challenge_methods_supported ?? []).includes('S256') && (discovery.data?.id_token_signing_alg_values_supported ?? []).includes('RS256'));
+check('discovery advertises client_credentials', (discovery.data?.grant_types_supported ?? []).includes('client_credentials'));
 
 const jwks = await call('GET', '/oauth/jwks.json');
 const jwk = jwks.data?.keys?.[0];
@@ -54,6 +55,14 @@ check('jwks 200 with RSA key', jwks.status === 200 && jwk?.kty === 'RSA' && jwk?
 const verifier = randomBytes(32).toString('base64url');
 const challenge = createHash('sha256').update(verifier).digest('base64url');
 const authUrl = (params) => '/oauth/authorize?' + new URLSearchParams(params).toString();
+// First authorization asks for consent, the frontend then repeats it with a decision.
+async function authorizeFlow(params, token) {
+  let res = await call('GET', authUrl(params), { token });
+  if (res.status === 200 && res.data?.consent_required === true) {
+    res = await call('GET', authUrl({ ...params, decision: 'allow' }), { token });
+  }
+  return res;
+}
 
 check('authorize needs auth 401', (await call('GET', authUrl({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256' }))).status === 401);
 
@@ -69,16 +78,25 @@ check('implicit flow rejected', badType.status === 302 && new URL(badType.locati
 const badScope = await call('GET', authUrl({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', scope: 'admin:users' }), { token: userToken });
 check('scope outside client rejected', badScope.status === 302 && new URL(badScope.location).searchParams.get('error') === 'invalid_scope', badScope.location);
 
-const auth = await call('GET', authUrl({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', state: 'xyz', scope: 'openid email profile' }), { token: userToken });
+const consentParams = { client_id: clientId, redirect_uri: redirectUri, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', state: 'xyz', scope: 'openid email profile' };
+const consent = await call('GET', authUrl(consentParams), { token: userToken });
+check('consent required first time', consent.status === 200 && consent.data?.consent_required === true, consent.data);
+check('consent names the client', consent.data?.client?.name === 'Public app', consent.data?.client);
+check('consent lists requested scopes', (consent.data?.scopes ?? []).includes('email'), consent.data?.scopes);
+const deniedConsent = await call('GET', authUrl({ ...consentParams, decision: 'deny' }), { token: userToken });
+check('consent deny redirects access_denied', deniedConsent.status === 302 && new URL(deniedConsent.location).searchParams.get('error') === 'access_denied', deniedConsent.location);
+const auth = await call('GET', authUrl({ ...consentParams, decision: 'allow' }), { token: userToken });
 const location = auth.location ? new URL(auth.location) : null;
 const code = location?.searchParams.get('code');
 check('authorize redirects with code', auth.status === 302 && !!code, location?.href);
 check('state is echoed', location?.searchParams.get('state') === 'xyz');
+const remembered = await call('GET', authUrl(consentParams), { token: userToken });
+check('consent remembered for the client', remembered.status === 302 && !!new URL(remembered.location).searchParams.get('code'), remembered.location);
 
 check('token without verifier 400', (await call('POST', '/oauth/token', { form: { grant_type: 'authorization_code', client_id: clientId, code, redirect_uri: redirectUri } })).data?.error === 'invalid_request');
 check('token with wrong verifier 400', (await call('POST', '/oauth/token', { form: { grant_type: 'authorization_code', client_id: clientId, code, redirect_uri: redirectUri, code_verifier: 'wrong-verifier' } })).data?.error === 'invalid_grant');
 
-const auth2 = await call('GET', authUrl({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', scope: 'openid email profile' }), { token: userToken });
+const auth2 = await authorizeFlow({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', scope: 'openid email profile' }, userToken);
 const code2 = new URL(auth2.location).searchParams.get('code');
 const exchanged = await call('POST', '/oauth/token', { form: { grant_type: 'authorization_code', client_id: clientId, code: code2, redirect_uri: redirectUri, code_verifier: verifier } });
 check('code exchange 200', exchanged.status === 200, exchanged.data);
@@ -97,11 +115,11 @@ check('id_token claims', idClaims.iss === 'http://127.0.0.1:4111' && idClaims.au
 
 check('code replay invalid_grant', (await call('POST', '/oauth/token', { form: { grant_type: 'authorization_code', client_id: clientId, code: code2, redirect_uri: redirectUri, code_verifier: verifier } })).data?.error === 'invalid_grant');
 
-const auth3 = await call('GET', authUrl({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256' }), { token: userToken });
+const auth3 = await authorizeFlow({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256' }, userToken);
 const code3 = new URL(auth3.location).searchParams.get('code');
 check('redirect_uri mismatch invalid_grant', (await call('POST', '/oauth/token', { form: { grant_type: 'authorization_code', client_id: clientId, code: code3, redirect_uri: 'https://app.example/other', code_verifier: verifier } })).data?.error === 'invalid_grant');
 
-const auth4 = await call('GET', authUrl({ client_id: confClient.data.clientId, redirect_uri: 'https://conf.example/cb', response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256' }), { token: userToken });
+const auth4 = await authorizeFlow({ client_id: confClient.data.clientId, redirect_uri: 'https://conf.example/cb', response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256' }, userToken);
 const code4 = new URL(auth4.location).searchParams.get('code');
 const noSecret = await call('POST', '/oauth/token', { form: { grant_type: 'authorization_code', client_id: confClient.data.clientId, code: code4, redirect_uri: 'https://conf.example/cb', code_verifier: verifier } });
 check('confidential client requires secret', noSecret.status === 401 && noSecret.data?.error === 'invalid_client', noSecret.data);
@@ -115,11 +133,25 @@ const refreshed = await call('POST', '/oauth/token', { form: { grant_type: 'refr
 check('refresh_token grant 200', refreshed.status === 200 && typeof refreshed.data?.access_token === 'string', refreshed.data);
 check('refresh rotates', refreshed.data?.refresh_token !== exchanged.data.refresh_token);
 const clientB = await call('POST', '/api/admin/oauth/clients', { token: userToken, body: { name: 'Other app', redirectUris: ['https://other.example/cb'], isPublic: true } });
+const promptNone = await call('GET', authUrl({ client_id: clientB.data.clientId, redirect_uri: 'https://other.example/cb', response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', prompt: 'none' }), { token: userToken });
+check('prompt=none without consent redirects consent_required', promptNone.status === 302 && new URL(promptNone.location).searchParams.get('error') === 'consent_required', promptNone.location);
 check('refresh token bound to its client', (await call('POST', '/oauth/token', { form: { grant_type: 'refresh_token', client_id: clientB.data.clientId, refresh_token: refreshed.data.refresh_token } })).data?.error === 'invalid_grant');
 check('confidential refresh needs secret', (await call('POST', '/oauth/token', { form: { grant_type: 'refresh_token', client_id: confClient.data.clientId, refresh_token: withSecret.data.refresh_token } })).status === 401);
 check('confidential refresh with secret 200', (await call('POST', '/oauth/token', { form: { grant_type: 'refresh_token', client_id: confClient.data.clientId, client_secret: confClient.data.clientSecret, refresh_token: withSecret.data.refresh_token } })).status === 200);
 check('old refresh token invalid', (await call('POST', '/oauth/token', { form: { grant_type: 'refresh_token', client_id: clientId, refresh_token: exchanged.data.refresh_token } })).data?.error === 'invalid_grant');
 check('unsupported grant 400', (await call('POST', '/oauth/token', { form: { grant_type: 'password', client_id: clientId } })).data?.error === 'unsupported_grant_type');
+
+// client_credentials: a confidential client acting as itself.
+const machine = await call('POST', '/oauth/token', { form: { grant_type: 'client_credentials', client_id: confClient.data.clientId, client_secret: confClient.data.clientSecret } });
+check('client_credentials 200', machine.status === 200 && typeof machine.data?.access_token === 'string', machine.data);
+check('client_credentials has no refresh token', machine.data?.refresh_token === undefined, machine.data);
+check('client_credentials default scopes', machine.data?.scope === 'openid profile email', machine.data?.scope);
+check('client_credentials wrong secret 401', (await call('POST', '/oauth/token', { form: { grant_type: 'client_credentials', client_id: confClient.data.clientId, client_secret: 'wrong' } })).status === 401);
+check('client_credentials public client rejected', (await call('POST', '/oauth/token', { form: { grant_type: 'client_credentials', client_id: clientId, client_secret: 'x' } })).data?.error === 'unauthorized_client');
+check('client_credentials scope outside client', (await call('POST', '/oauth/token', { form: { grant_type: 'client_credentials', client_id: confClient.data.clientId, client_secret: confClient.data.clientSecret, scope: 'admin:users' } })).data?.error === 'invalid_scope');
+const machineInfo = await call('GET', '/oauth/userinfo', { token: machine.data.access_token });
+check('userinfo for a client token', machineInfo.status === 200 && machineInfo.data?.sub === confClient.data.clientId && machineInfo.data?.client_id === confClient.data.clientId, machineInfo.data);
+check('client token rejected on user API', (await call('GET', '/api/auth/me', { token: machine.data.access_token })).status === 401);
 
 console.log(`\n${pass} passed, ${failures.length} failed`);
 if (failures.length > 0) { console.log('failed: ' + failures.join(' | ')); process.exitCode = 1; }

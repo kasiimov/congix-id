@@ -67,7 +67,7 @@ export function discoveryDocument() {
     userinfo_endpoint: `${config.oidc.issuer}/oauth/userinfo`,
     jwks_uri: `${config.oidc.issuer}/oauth/jwks.json`,
     response_types_supported: ['code'],
-    grant_types_supported: ['authorization_code', 'refresh_token'],
+    grant_types_supported: ['authorization_code', 'refresh_token', 'client_credentials'],
     code_challenge_methods_supported: ['S256'],
     scopes_supported: ['openid', 'profile', 'email'],
     subject_types_supported: ['public'],

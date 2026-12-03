@@ -7,12 +7,12 @@
 | # | Этап | Что входит | Статус |
 |---|------|-----------|--------|
 | M1 | Сессии и refresh-токены | таблица `sessions`, opaque refresh-токен (в БД только SHA-256), ротация при обновлении, `logout` / `logout-all`, список устройств и отзыв одной сессии, access-токен 15 мин, мгновенный отзыв через проверку сессии | готово, E2E 39/39 |
-| M2 | Защита от перебора | rate limit на `/login`, `/register`, `/refresh`, блокировка по IP+аккаунту, одинаковое время ответа для «нет пользователя» и «неверный пароль» | готово, E2E 10/10 |
+| M2 | Защита от перебора | rate limit на `/login`, `/register`, `/refresh`, блокировка по IP+аккаунту, одинаковое время ответа для «нет пользователя» и «неверный пароль», счётчики в PostgreSQL — общие для нескольких инстансов | готово, E2E 15/15 |
 | M3 | Почта | подтверждение email и сброс пароля: одноразовые токены (хеш в БД, TTL, cooldown), общий ответ на неизвестный адрес, сброс пароля отзывает все сессии, отправка через SMTP | готово, E2E 27/27 (доставка проверена SMTP-сервером) |
 | M4 | 2FA | TOTP (RFC 6238) без зависимостей, секрет шифруется в БД, резервные коды хешами, двухшаговый логин через одноразовый короткоживущий ticket | готово, E2E 32/32 |
 | M5 | Роли и скоупы | `scopes` в токене, роли читаются из БД на каждом запросе, `requireScope`, админ-эндпоинты (пользователи, роли, блокировка), аудит | готово, E2E 27/27 |
-| M6 | OAuth 2.0 / OIDC | реестр клиентов, authorization code + PKCE, `/oauth/token`, `/.well-known/openid-configuration`, JWKS, `userinfo` | готово, E2E 39/39 |
-| M7 | Эксплуатация | allowlist CORS, security headers, структурные логи, метрики, уборка просроченных записей, тесты и CI, документация API | готово, E2E 196/196, CI |
+| M6 | OAuth 2.0 / OIDC | реестр клиентов, authorization code + PKCE с согласием и запоминанием грантов, `/oauth/token` (+`client_credentials`), `/.well-known/openid-configuration`, JWKS, `userinfo` | готово, E2E 54/54 |
+| M7 | Эксплуатация | allowlist CORS, security headers, структурные логи, метрики, уборка просроченных записей, тесты и CI, документация API | готово, E2E 216/216, CI |
 
 ## Устройство кода
 
@@ -20,7 +20,8 @@
 - `src/controllers/accountController.ts` — подтверждение email и сброс пароля.
 - `src/controllers/twoFactorController.ts` — setup/enable/disable 2FA и второй шаг логина.
 - `src/controllers/adminController.ts` — пользователи, роли, блокировка, аудит, регистрация OAuth-клиентов.
-- `src/controllers/oauthController.ts` — authorize/token/userinfo; `src/oauth.ts` — клиенты и коды; `src/oidc.ts` — ключи, ID-токены, JWKS, discovery.
+- `src/controllers/oauthController.ts` — authorize (согласие)/token/userinfo; `src/oauth.ts` — клиенты, коды, гранты; `src/oidc.ts` — ключи, ID-токены, JWKS, discovery.
+- `src/middleware/auth.ts` — пользовательские и машинные (`client_credentials`) принципалы.
 - `src/sessions.ts` — refresh-сессии и текущая роль; `src/authTokens.ts` — токены почты.
 - `src/totp.ts` — TOTP; `src/twoFactor.ts` — состояние 2FA и резервные коды; `src/crypto.ts` — AES-256-GCM и HMAC.
 - `src/tokens.ts` — подпись access-токенов и 2FA-тикетов; `src/scopes.ts` — скоупы ролей; `src/audit.ts` — аудит.
@@ -54,7 +55,8 @@
 - [x] Отдельный лимит по IP+аккаунту на `/login` (`LOGIN_RATE_LIMIT_MAX`) — перебор одного аккаунта не блокирует другие.
 - [x] Одинаковое время ответа при неизвестном email (сравнение с фиктивным bcrypt-хешем).
 - [x] `TRUST_PROXY`, чтобы за прокси лимитер видел реальный IP клиента.
-- [x] E2E: 429 и `Retry-After`, изоляция аккаунтов, обычные 401 (10 проверок).
+- [x] Счётчики в `rate_limit_buckets` (атомарный upsert): лимиты общие для всех инстансов, `RATE_LIMIT_STORE=memory` — только для одного процесса; при сбое хранилища лимитер пропускает запрос (fail-open) и пишет ошибку.
+- [x] E2E: 429 и `Retry-After`, изоляция аккаунтов, обычные 401, общий бюджет двух инстансов (15 проверок).
 
 ## M3 — чек-лист
 
@@ -94,7 +96,9 @@
 - [x] Refresh-токен привязан к клиенту (`sessions."oauthClientId"`): чужой `client_id` получает `invalid_grant` до ротации, confidential-клиент требует секрет и на refresh, секрет сравнивается через `timingSafeEqual`.
 - [x] `GET /.well-known/openid-configuration`, `GET /oauth/jwks.json` (RS256, `OIDC_PRIVATE_KEY` или эфемерный ключ в dev), `GET /oauth/userinfo`.
 - [x] ID-токен RS256 с `iss`/`aud`/`sub`/`email`/`email_verified`/`role`, подпись проверена по JWKS.
-- [x] E2E: регистрация клиентов, discovery, JWKS, полный code-flow с PKCE, 401/400 на неверный verifier и redirect, повтор кода, confidential-клиент, userinfo, refresh (39 проверок).
+- [x] Согласие: без выданного гранта `/oauth/authorize` отвечает `consent_required` с клиентом и скоупами, `decision=allow|deny` завершает его, `oauth_grants` запоминает скоупы, `prompt=none` даёт `consent_required` редиректом.
+- [x] `client_credentials` для confidential-клиентов: токен без refresh, `sub` = `client_id` в `userinfo`, на пользовательских эндпоинтах отклоняется.
+- [x] E2E: регистрация клиентов, discovery, JWKS, согласие и его запоминание, полный code-flow с PKCE, 401/400 на неверный verifier и redirect, повтор кода, confidential-клиент, userinfo, refresh, client_credentials (54 проверки).
 
 ## M7 — чек-лист
 
@@ -106,4 +110,4 @@
 - [x] E2E-наборы в репозитории (`tests/*.mjs`, раннер `npm test`) и GitHub Actions: `npm ci`, typecheck, build, `db:init`, полный E2E на сервисном PostgreSQL.
 - [x] Документация API: `docs/API.md` с эндпоинтами, кодами ошибок, OAuth-флоу и переменными окружения.
 
-Итог: 7 наборов, 196 проверок — 39 + 10 + 27 + 32 + 27 + 39 + 22.
+Итог: 7 наборов, 216 проверок — 39 + 15 + 27 + 32 + 27 + 54 + 22.

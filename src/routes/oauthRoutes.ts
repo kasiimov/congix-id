@@ -1,13 +1,15 @@
 import { Router } from 'express';
 import { authorize, token, userinfo } from '../controllers/oauthController';
-import { requireAuth } from '../middleware/auth';
+import { requireAuth, requireUserOrClient } from '../middleware/auth';
 import { jwks } from '../oidc';
 
 const router = Router();
 
 router.get('/authorize', requireAuth, authorize);
+// The consent decision and any long parameter list can be posted as a form.
+router.post('/authorize', requireAuth, authorize);
 router.post('/token', token);
-router.get('/userinfo', requireAuth, userinfo);
+router.get('/userinfo', requireUserOrClient, userinfo);
 router.get('/jwks.json', (_req, res) => {
   // Signing keys are only created when they are actually needed.
   res.json(jwks());

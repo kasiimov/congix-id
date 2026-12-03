@@ -88,6 +88,26 @@ export interface ConsumedCode {
   scopes: string[];
 }
 
+/** Scopes the user already consented to for this client, if any. */
+export async function findGrant(userId: string, clientId: string): Promise<string[] | null> {
+  const result = await pool.query<{ scopes: string[] }>(
+    'SELECT scopes FROM oauth_grants WHERE "userId" = $1 AND "clientId" = $2',
+    [userId, clientId],
+  );
+  return result.rows[0]?.scopes ?? null;
+}
+
+/** Records consent, keeping scopes granted earlier as well. */
+export async function saveGrant(userId: string, clientId: string, scopes: string[]): Promise<void> {
+  await pool.query(
+    `INSERT INTO oauth_grants ("userId", "clientId", scopes) VALUES ($1, $2, $3)
+     ON CONFLICT ("userId", "clientId") DO UPDATE SET scopes = (
+       SELECT ARRAY(SELECT DISTINCT unnest(oauth_grants.scopes || EXCLUDED.scopes))
+     )`,
+    [userId, clientId, scopes],
+  );
+}
+
 /** Atomically marks the code used, so a replayed code can never be exchanged. */
 export async function consumeCode(code: string): Promise<ConsumedCode | null> {
   const result = await pool.query<ConsumedCode>(

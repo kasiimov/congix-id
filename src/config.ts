@@ -65,6 +65,11 @@ if (!Number.isInteger(loginRateLimitMax) || loginRateLimitMax <= 0) {
   throw new Error('LOGIN_RATE_LIMIT_MAX must be a positive number.');
 }
 
+const rateLimitStore = readEnv('RATE_LIMIT_STORE') ?? 'postgres';
+if (rateLimitStore !== 'memory' && rateLimitStore !== 'postgres') {
+  throw new Error("RATE_LIMIT_STORE must be either 'memory' or 'postgres'.");
+}
+
 const smtpHost = readEnv('SMTP_HOST');
 const smtpPort = Number(readEnv('SMTP_PORT') ?? 587);
 const mailFrom = readEnv('MAIL_FROM');
@@ -121,6 +126,7 @@ export const config = {
   rateLimitWindowMs,
   rateLimitMax,
   loginRateLimitMax,
+  rateLimitStore,
   isProduction,
   trustProxy: parseTrustProxy(readEnv('TRUST_PROXY')),
   mailFrom: mailFrom ?? 'Congix ID <no-reply@localhost>',

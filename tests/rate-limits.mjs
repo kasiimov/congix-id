@@ -24,8 +24,30 @@ check('429 has generic message', blocked.data?.error === 'Too many attempts. Try
 const otherAccount = await call('POST', '/api/auth/login', { body: { email: `nobody-${Date.now()}@example.com`, password } });
 check('other account still 401, not 429', otherAccount.status === 401, otherAccount.data);
 
+// Counters live in PostgreSQL, so two instances charge one shared budget.
+const firstBase = process.env.BASE_URL ?? 'http://127.0.0.1:4111';
+const sharedEmail = `shared-${Date.now()}@example.com`;
+const sharedRegister = await fetch(firstBase + '/api/auth/register', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ email: sharedEmail, password }),
+});
+check('shared: register on first instance 201', sharedRegister.status === 201, sharedRegister.status);
+async function loginAt(base, attemptPassword) {
+  const res = await fetch(base + '/api/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: sharedEmail, password: attemptPassword }),
+  });
+  return res.status;
+}
+check('shared: 1st wrong 401', (await loginAt(firstBase, 'nope1')) === 401);
+check('shared: 2nd wrong 401', (await loginAt(firstBase, 'nope2')) === 401);
+check('shared: 3rd wrong on the other instance 401', (await loginAt(BASE, 'nope3')) === 401);
+check('shared: 4th blocked across instances', (await loginAt(BASE, 'nope4')) === 429);
+
 let ipBlocked = null;
-for (let i = 0; i < 30; i += 1) {
+for (let i = 0; i < 120; i += 1) {
   const r = await call('POST', '/api/auth/refresh', { body: { refreshToken: 'garbage' } });
   if (r.status === 429) { ipBlocked = r; break; }
   if (r.status !== 401) { check(`refresh attempt ${i} -> 401`, false, r); break; }

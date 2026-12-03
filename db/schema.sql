@@ -94,6 +94,15 @@ CREATE TABLE IF NOT EXISTS login_tickets (
 
 CREATE INDEX IF NOT EXISTS login_tickets_user_idx ON login_tickets ("userId");
 
+-- Fixed-window rate limit counters, shared by every API instance.
+CREATE TABLE IF NOT EXISTS rate_limit_buckets (
+  key text PRIMARY KEY,
+  "windowStart" timestamptz NOT NULL,
+  count integer NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS rate_limit_buckets_window_idx ON rate_limit_buckets ("windowStart");
+
 -- OAuth 2.0 clients. Public clients have no secret and must use PKCE.
 CREATE TABLE IF NOT EXISTS oauth_clients (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -120,3 +129,13 @@ CREATE TABLE IF NOT EXISTS oauth_codes (
 );
 
 CREATE INDEX IF NOT EXISTS oauth_codes_client_idx ON oauth_codes ("clientId");
+
+-- Consent a user gave to a client: once granted, the same scopes skip the
+-- consent response on later authorizations.
+CREATE TABLE IF NOT EXISTS oauth_grants (
+  "userId" uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  "clientId" text NOT NULL REFERENCES oauth_clients ("clientId") ON DELETE CASCADE,
+  scopes text[] NOT NULL DEFAULT '{}',
+  "createdAt" timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY ("userId", "clientId")
+);
