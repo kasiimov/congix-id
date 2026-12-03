@@ -1,10 +1,20 @@
 import { Pool } from 'pg';
-import dotenv from 'dotenv';
+import { config } from './config';
 
-dotenv.config();
+const pool = new Pool({ connectionString: config.databaseUrl });
 
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
+pool.on('error', (error) => {
+  console.error('[db] Unexpected idle client error:', error.message);
 });
+
+export async function checkDatabase(): Promise<boolean> {
+  try {
+    await pool.query('SELECT 1');
+    return true;
+  } catch (error) {
+    console.error('[db] Health check failed:', error instanceof Error ? error.message : error);
+    return false;
+  }
+}
 
 export default pool;

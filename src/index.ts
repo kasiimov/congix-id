@@ -1,23 +1,40 @@
-import express from 'express';
-import cors from 'cors';
-import dotenv from 'dotenv';
+import { createApp } from './app';
+import { config } from './config';
+import pool from './db';
 
-dotenv.config();
+const app = createApp();
 
-const app = express();
-app.use(express.json());
-app.use(cors());
-
-const PORT = process.env.PORT || 4000;
-
-import authRoutes from './routes/authRoutes';
-
-app.use('/api/auth', authRoutes);
-
-app.get('/', (req, res) => {
-  res.json({ message: 'Congix ID API is running' });
+const server = app.listen(config.port, () => {
+  console.log(`[api] Congix ID API listening on port ${config.port}`);
 });
 
-app.listen(PORT, () => {
-  console.log(`Server is running on port ${PORT}`);
-});
+let isShuttingDown = false;
+
+function shutdown(signal: NodeJS.Signals): void {
+  if (isShuttingDown) {
+    return;
+  }
+  isShuttingDown = true;
+  console.log(`[api] ${signal} received, shutting down`);
+
+  const forceExit = setTimeout(() => {
+    console.error('[api] Shutdown timed out, forcing exit');
+    process.exit(1);
+  }, 10_000);
+  forceExit.unref();
+
+  server.close((closeError) => {
+    void (async () => {
+      await pool.end();
+      if (closeError) {
+        console.error('[api] Error while closing the HTTP server:', closeError);
+        process.exit(1);
+      }
+      console.log('[api] Shutdown complete');
+      process.exit(0);
+    })();
+  });
+}
+
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

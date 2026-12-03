@@ -1,0 +1,28 @@
+-- gen_random_uuid() is built into PostgreSQL 13+, so no extension is required.
+CREATE TABLE IF NOT EXISTS users (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  email text NOT NULL UNIQUE,
+  password text NOT NULL,
+  name text,
+  role text NOT NULL DEFAULT 'student' CHECK (role IN ('student', 'teacher', 'admin')),
+  "createdAt" timestamptz NOT NULL DEFAULT now(),
+  "updatedAt" timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS users_role_idx ON users (role);
+
+-- Refresh-token sessions. Only a SHA-256 hash of the token is stored, so a
+-- database leak cannot be replayed against the API.
+CREATE TABLE IF NOT EXISTS sessions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  "userId" uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  "refreshTokenHash" text NOT NULL UNIQUE,
+  "userAgent" text,
+  ip text,
+  "createdAt" timestamptz NOT NULL DEFAULT now(),
+  "lastUsedAt" timestamptz NOT NULL DEFAULT now(),
+  "expiresAt" timestamptz NOT NULL,
+  "revokedAt" timestamptz
+);
+
+CREATE INDEX IF NOT EXISTS sessions_user_id_idx ON sessions ("userId");
