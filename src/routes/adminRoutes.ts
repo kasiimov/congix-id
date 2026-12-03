@@ -3,6 +3,7 @@ import {
   blockUser,
   listAuditLog,
   listUsers,
+  registerOAuthClient,
   unblockUser,
   updateUserRole,
 } from '../controllers/adminController';
@@ -17,5 +18,6 @@ router.patch('/users/:id/role', requireScope('admin:roles'), updateUserRole);
 router.post('/users/:id/block', requireScope('admin:users'), blockUser);
 router.post('/users/:id/unblock', requireScope('admin:users'), unblockUser);
 router.get('/audit', requireScope('audit:read'), listAuditLog);
+router.post('/oauth/clients', requireScope('admin:clients'), registerOAuthClient);
 
 export default router;

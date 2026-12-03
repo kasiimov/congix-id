@@ -7,6 +7,16 @@ function readEnv(name: string): string | undefined {
   return value && value.trim() !== '' ? value : undefined;
 }
 
+function ttlSeconds(value: string): number {
+  const match = /^(\d+)\s*([smhd]?)$/.exec(value.trim());
+  if (!match) {
+    return 900;
+  }
+  const amount = Number(match[1]);
+  const multipliers: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400 };
+  return amount * (multipliers[match[2] || 's'] ?? 1);
+}
+
 const isProduction = process.env.NODE_ENV === 'production';
 const databaseUrl = readEnv('DATABASE_URL');
 const jwtSecret = readEnv('JWT_SECRET');
@@ -31,6 +41,9 @@ const port = Number(readEnv('PORT') ?? 4000);
 if (!Number.isInteger(port) || port <= 0 || port > 65535) {
   throw new Error('PORT must be a valid port number.');
 }
+
+const appUrl = (readEnv('APP_URL') ?? `http://localhost:${port}`).replace(/\/+$/, '');
+const accessTokenTtl = readEnv('ACCESS_TOKEN_TTL') ?? '15m';
 
 const refreshTokenTtlDays = Number(readEnv('REFRESH_TOKEN_TTL_DAYS') ?? 30);
 if (!Number.isInteger(refreshTokenTtlDays) || refreshTokenTtlDays <= 0) {
@@ -66,6 +79,14 @@ if (isProduction && !smtpHost) {
   throw new Error('SMTP_HOST is required in production, otherwise confirmation and reset emails are not delivered.');
 }
 
+const oidcIssuer = (readEnv('OIDC_ISSUER') ?? appUrl).replace(/\/+$/, '');
+if (isProduction && !readEnv('OIDC_PRIVATE_KEY')) {
+  throw new Error('OIDC_PRIVATE_KEY is required in production so OIDC ID tokens can be signed.');
+}
+if (isProduction && !oidcIssuer.startsWith('https://')) {
+  throw new Error('OIDC_ISSUER must use https in production.');
+}
+
 // Express only trusts X-Forwarded-For when this is set; without it the rate
 // limiter would see the proxy address as every client's IP.
 function parseTrustProxy(value: string | undefined): boolean | number | string | null {
@@ -81,11 +102,12 @@ function parseTrustProxy(value: string | undefined): boolean | number | string |
 
 export const config = {
   port,
-  appUrl: (readEnv('APP_URL') ?? `http://localhost:${port}`).replace(/\/+$/, ''),
+  appUrl,
   databaseUrl,
   jwtSecret: jwtSecret ?? 'congix-id-insecure-development-secret',
   dataEncryptionKey: dataEncryptionKey ?? 'congix-id-insecure-development-secret',
-  accessTokenTtl: readEnv('ACCESS_TOKEN_TTL') ?? '15m',
+  accessTokenTtl,
+  accessTokenTtlSeconds: ttlSeconds(accessTokenTtl),
   refreshTokenTtlDays,
   rateLimitWindowMs,
   rateLimitMax,
@@ -101,4 +123,8 @@ export const config = {
         pass: readEnv('SMTP_PASS'),
       }
     : null,
+  oidc: {
+    issuer: oidcIssuer,
+    keyId: readEnv('OIDC_KEY_ID') ?? 'congix-id-1',
+  },
 } as const;

@@ -170,6 +170,62 @@ export function parseRoleInput(body: unknown): ParseResult<RoleInput> {
   return { ok: true, value: { role: role as AssignableRole } };
 }
 
+export const OAUTH_SCOPES = ['openid', 'profile', 'email'] as const;
+
+export interface OAuthClientInput {
+  name: string;
+  redirectUris: string[];
+  scopes: string[];
+  isPublic: boolean;
+}
+
+export function parseOAuthClientInput(body: unknown): ParseResult<OAuthClientInput> {
+  const input = asObject(body);
+  const name = (readString(input, 'name') ?? '').trim();
+  if (!name || name.length > 100) {
+    return invalid('name is required (at most 100 characters).');
+  }
+
+  const rawRedirects = Array.isArray(input.redirectUris) ? input.redirectUris : [];
+  if (rawRedirects.length === 0) {
+    return invalid('At least one redirect URI is required.');
+  }
+
+  const redirectUris: string[] = [];
+  for (const value of rawRedirects) {
+    if (typeof value !== 'string' || value.length > 2000) {
+      return invalid('Each redirect URI must be an absolute URL.');
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(value);
+    } catch {
+      return invalid(`Invalid redirect URI: ${value}`);
+    }
+    const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocal)) {
+      return invalid('Redirect URIs must use https (http is allowed for localhost).');
+    }
+    redirectUris.push(value);
+  }
+
+  const rawScopes = Array.isArray(input.scopes) ? input.scopes : [...OAUTH_SCOPES];
+  const scopes: string[] = [];
+  for (const scope of rawScopes) {
+    if (typeof scope !== 'string' || !(OAUTH_SCOPES as readonly string[]).includes(scope)) {
+      return invalid(`scope must be one of: ${OAUTH_SCOPES.join(', ')}.`);
+    }
+    if (!scopes.includes(scope)) {
+      scopes.push(scope);
+    }
+  }
+
+  return {
+    ok: true,
+    value: { name, redirectUris, scopes, isPublic: input.isPublic === true },
+  };
+}
+
 export function parsePagination(query: unknown): PaginationInput {
   const source = asObject(query);
   const rawLimit = typeof source.limit === 'string' ? Number(source.limit) : Number.NaN;

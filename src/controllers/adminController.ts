@@ -2,7 +2,8 @@ import { Request, Response } from 'express';
 import pool from '../db';
 import { recordAudit } from '../audit';
 import { revokeAllSessions } from '../sessions';
-import { parsePagination, parseRoleInput, parseUuid } from '../validation';
+import { parseOAuthClientInput, parsePagination, parseRoleInput, parseUuid } from '../validation';
+import { createOAuthClient } from '../oauth';
 
 const ADMIN_USER_FIELDS = `id, email, name, role, ("emailVerifiedAt" IS NOT NULL) AS "emailVerified",
   ("totpEnabledAt" IS NOT NULL) AS "twoFactorEnabled", "blockedAt", "createdAt"`;
@@ -118,6 +119,26 @@ export function blockUser(req: Request, res: Response): Promise<void> {
 
 export function unblockUser(req: Request, res: Response): Promise<void> {
   return setBlocked(req, res, false);
+}
+
+export async function registerOAuthClient(req: Request, res: Response): Promise<void> {
+  const parsed = parseOAuthClientInput(req.body);
+  if (!parsed.ok) {
+    res.status(400).json({ error: parsed.error });
+    return;
+  }
+
+  const created = await createOAuthClient(parsed.value);
+  await recordAudit({ actorId: requireActor(req), action: 'oauth_client_created' }, req);
+
+  res.status(201).json({
+    clientId: created.clientId,
+    // Shown once: only the hash is stored.
+    clientSecret: created.clientSecret,
+    isPublic: parsed.value.isPublic,
+    redirectUris: parsed.value.redirectUris,
+    scopes: parsed.value.scopes,
+  });
 }
 
 export async function listAuditLog(req: Request, res: Response): Promise<void> {

@@ -2,6 +2,8 @@ import express, { NextFunction, Request, Response } from 'express';
 import cors from 'cors';
 import authRoutes from './routes/authRoutes';
 import adminRoutes from './routes/adminRoutes';
+import oauthRoutes from './routes/oauthRoutes';
+import { discoveryDocument } from './oidc';
 import { checkDatabase } from './db';
 import { config } from './config';
 
@@ -15,6 +17,8 @@ export function createApp() {
   }
   app.use(cors());
   app.use(express.json({ limit: '100kb' }));
+  // OAuth token requests may arrive as application/x-www-form-urlencoded.
+  app.use(express.urlencoded({ extended: false, limit: '100kb' }));
 
   app.get('/', (_req, res) => {
     res.json({ message: 'Congix ID API is running' });
@@ -31,6 +35,11 @@ export function createApp() {
 
   app.use('/api/auth', authRoutes);
   app.use('/api/admin', adminRoutes);
+  app.use('/oauth', oauthRoutes);
+
+  app.get('/.well-known/openid-configuration', (_req, res) => {
+    res.json(discoveryDocument());
+  });
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not found.' });

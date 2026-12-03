@@ -76,3 +76,30 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 
 CREATE INDEX IF NOT EXISTS audit_log_created_at_idx ON audit_log ("createdAt" DESC);
+
+-- OAuth 2.0 clients. Public clients have no secret and must use PKCE.
+CREATE TABLE IF NOT EXISTS oauth_clients (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  "clientId" text NOT NULL UNIQUE,
+  name text NOT NULL,
+  "secretHash" text,
+  "redirectUris" text[] NOT NULL,
+  scopes text[] NOT NULL DEFAULT ARRAY['openid', 'profile', 'email'],
+  "createdAt" timestamptz NOT NULL DEFAULT now()
+);
+
+-- Authorization codes are single-use, short-lived and stored hashed.
+CREATE TABLE IF NOT EXISTS oauth_codes (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  "codeHash" text NOT NULL UNIQUE,
+  "clientId" text NOT NULL REFERENCES oauth_clients ("clientId") ON DELETE CASCADE,
+  "userId" uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  "redirectUri" text NOT NULL,
+  "codeChallenge" text NOT NULL,
+  scopes text[] NOT NULL,
+  "expiresAt" timestamptz NOT NULL,
+  "usedAt" timestamptz,
+  "createdAt" timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS oauth_codes_client_idx ON oauth_codes ("clientId");

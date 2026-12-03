@@ -11,15 +11,16 @@
 | M3 | Почта | подтверждение email и сброс пароля: одноразовые токены (хеш в БД, TTL, cooldown), общий ответ на неизвестный адрес, сброс пароля отзывает все сессии, отправка через SMTP | готово, E2E 27/27 (доставка проверена SMTP-сервером) |
 | M4 | 2FA | TOTP (RFC 6238) без зависимостей, секрет шифруется в БД, резервные коды хешами, двухшаговый логин через короткоживущий ticket | готово, E2E 31/31 |
 | M5 | Роли и скоупы | `scopes` в токене, роли читаются из БД на каждом запросе, `requireScope`, админ-эндпоинты (пользователи, роли, блокировка), аудит | готово, E2E 27/27 |
-| M6 | OAuth 2.0 / OIDC | реестр клиентов, authorization code + PKCE, `/oauth/token`, `/.well-known/openid-configuration`, JWKS, `userinfo` | следующее |
-| M7 | Эксплуатация | allowlist CORS, security headers, структурные логи, метрики, тесты и CI, документация API | позже |
+| M6 | OAuth 2.0 / OIDC | реестр клиентов, authorization code + PKCE, `/oauth/token`, `/.well-known/openid-configuration`, JWKS, `userinfo` | готово, E2E 36/36 |
+| M7 | Эксплуатация | allowlist CORS, security headers, структурные логи, метрики, тесты и CI, документация API | следующее |
 
 ## Устройство кода
 
 - `src/controllers/authController.ts` — регистрация, вход (с шагом 2FA), refresh, logout, сессии, `me`.
 - `src/controllers/accountController.ts` — подтверждение email и сброс пароля.
 - `src/controllers/twoFactorController.ts` — setup/enable/disable 2FA и второй шаг логина.
-- `src/controllers/adminController.ts` — пользователи, роли, блокировка, аудит.
+- `src/controllers/adminController.ts` — пользователи, роли, блокировка, аудит, регистрация OAuth-клиентов.
+- `src/controllers/oauthController.ts` — authorize/token/userinfo; `src/oauth.ts` — клиенты и коды; `src/oidc.ts` — ключи, ID-токены, JWKS, discovery.
 - `src/sessions.ts` — refresh-сессии и текущая роль; `src/authTokens.ts` — токены почты.
 - `src/totp.ts` — TOTP; `src/twoFactor.ts` — состояние 2FA и резервные коды; `src/crypto.ts` — AES-256-GCM и HMAC.
 - `src/tokens.ts` — подпись access-токенов и 2FA-тикетов; `src/scopes.ts` — скоупы ролей; `src/audit.ts` — аудит.
@@ -82,10 +83,21 @@
 - [x] `audit_log`: входы, смена роли, блокировка/разблокировка, 2FA, сброс пароля; `GET /api/admin/audit` под скоупом.
 - [x] E2E: 403 без скоупа, роль из БД на старом токене, пагинация/поиск, блокировка и разблокировка, записи аудита (27 проверок).
 
-## M6 — чек-лист (следующее)
+## M6 — чек-лист
 
-- [ ] Таблица `oauth_clients` (id, secret hash, redirect URIs, scopes) и админ-эндпоинт регистрации клиента.
-- [ ] `GET /oauth/authorize` с `response_type=code`, `client_id`, `redirect_uri`, `state`, `code_challenge` (PKCE S256).
-- [ ] `POST /oauth/token`: обмен кода (одноразовый, TTL 5 мин) и `refresh_token` с проверкой PKCE.
-- [ ] `GET /.well-known/openid-configuration`, `GET /oauth/jwks.json` (RS256-ключ из env) и `GET /oauth/userinfo`.
-- [ ] E2E: полный code-flow с PKCE, отказ без/с неверным verifier, одноразовость кода, userinfo по выданному токену.
+- [x] Таблицы `oauth_clients` (clientId, secret hash, redirect URIs, scopes) и `oauth_codes` (хеш кода, PKCE-challenge, TTL 5 мин, `usedAt`).
+- [x] `POST /api/admin/oauth/clients` под скоупом `admin:clients`: public-клиенты без секрета и confidential с секретом (хранится хеш).
+- [x] `GET /oauth/authorize`: только `response_type=code`, PKCE S256, точное совпадение `redirect_uri`, `state`, проверка запрошенных скоупов.
+- [x] `POST /oauth/token`: `authorization_code` (одноразовый код, проверка PKCE и redirect_uri, секрет для confidential) и `refresh_token` с ротацией.
+- [x] `GET /.well-known/openid-configuration`, `GET /oauth/jwks.json` (RS256, `OIDC_PRIVATE_KEY` или эфемерный ключ в dev), `GET /oauth/userinfo`.
+- [x] ID-токен RS256 с `iss`/`aud`/`sub`/`email`/`email_verified`/`role`, подпись проверена по JWKS.
+- [x] E2E: регистрация клиентов, discovery, JWKS, полный code-flow с PKCE, 401/400 на неверный verifier и redirect, повтор кода, confidential-клиент, userinfo, refresh (36 проверок).
+
+## M7 — чек-лист (следующее)
+
+- [ ] CORS allowlist по `CORS_ORIGINS` вместо `cors()` без ограничений.
+- [ ] Security headers (`X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`, HSTS в проде) и `Cache-Control: no-store` на ответах с токенами.
+- [ ] Структурные логи: JSON-строка на запрос (метод, путь, статус, длительность, requestId), без тел и токенов.
+- [ ] `/metrics`: счётчики запросов и ошибок по маршрутам в формате Prometheus-текста.
+- [ ] Тесты в репозитории (`scripts/e2e.mjs`) и GitHub Actions: `npm ci`, typecheck, build, E2E на сервисном PostgreSQL.
+- [ ] Документация API: `docs/API.md` с эндпоинтами, кодами ошибок и примером OAuth-флоу.
