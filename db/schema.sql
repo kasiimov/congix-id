@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS users (
   "emailVerifiedAt" timestamptz,
   "totpSecret" text,
   "totpEnabledAt" timestamptz,
+  "blockedAt" timestamptz,
   "createdAt" timestamptz NOT NULL DEFAULT now(),
   "updatedAt" timestamptz NOT NULL DEFAULT now()
 );
@@ -16,6 +17,7 @@ CREATE TABLE IF NOT EXISTS users (
 ALTER TABLE users ADD COLUMN IF NOT EXISTS "emailVerifiedAt" timestamptz;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS "totpSecret" text;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS "totpEnabledAt" timestamptz;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS "blockedAt" timestamptz;
 
 CREATE INDEX IF NOT EXISTS users_role_idx ON users (role);
 
@@ -60,3 +62,17 @@ CREATE TABLE IF NOT EXISTS recovery_codes (
 );
 
 CREATE INDEX IF NOT EXISTS recovery_codes_user_idx ON recovery_codes ("userId");
+
+-- Security-relevant events: sign-ins, role changes, blocking, 2FA and password
+-- resets. The actor may be deleted later, so the reference is nullable.
+CREATE TABLE IF NOT EXISTS audit_log (
+  id bigserial PRIMARY KEY,
+  "actorId" uuid REFERENCES users (id) ON DELETE SET NULL,
+  action text NOT NULL,
+  "targetId" uuid,
+  ip text,
+  "userAgent" text,
+  "createdAt" timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS audit_log_created_at_idx ON audit_log ("createdAt" DESC);

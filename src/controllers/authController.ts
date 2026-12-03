@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import pool from '../db';
-import { parseLoginInput, parseRefreshInput, parseRegisterInput, parseSessionId } from '../validation';
+import { parseLoginInput, parseRefreshInput, parseRegisterInput, parseUuid } from '../validation';
 import {
   createSession,
   listSessions,
@@ -15,10 +15,13 @@ import { equalizeFailedLogin, hashPassword, verifyPassword } from '../passwords'
 import { findPublicUser, PublicUser, toPublicUser, USER_FIELDS } from '../users';
 import { accessTokenResponse, signTwoFactorTicket } from '../tokens';
 import { sessionContext } from '../requestContext';
+import { recordAudit } from '../audit';
+import { scopesForRole } from '../scopes';
 
 interface UserRow extends PublicUser {
   password: string;
   twoFactorEnabled: boolean;
+  blocked: boolean;
 }
 
 function isUniqueViolation(error: unknown): boolean {
@@ -73,7 +76,8 @@ export async function login(req: Request, res: Response): Promise<void> {
 
   const { email, password } = parsed.value;
   const result = await pool.query<UserRow>(
-    `SELECT password, ("totpEnabledAt" IS NOT NULL) AS "twoFactorEnabled", ${USER_FIELDS}
+    `SELECT password, ("totpEnabledAt" IS NOT NULL) AS "twoFactorEnabled",
+            ("blockedAt" IS NOT NULL) AS blocked, ${USER_FIELDS}
        FROM users WHERE email = $1`,
     [email],
   );
@@ -90,6 +94,12 @@ export async function login(req: Request, res: Response): Promise<void> {
     return;
   }
 
+  // Checked after the password so a blocked state is not disclosed to strangers.
+  if (row.blocked) {
+    res.status(403).json({ error: 'Account is blocked.' });
+    return;
+  }
+
   const user = toPublicUser(row);
   if (row.twoFactorEnabled) {
     // No session yet: the password only bought a short-lived ticket.
@@ -98,6 +108,7 @@ export async function login(req: Request, res: Response): Promise<void> {
   }
 
   const session = await createSession(user.id, sessionContext(req));
+  await recordAudit({ actorId: user.id, action: 'login' }, req);
   res.json(accessTokenResponse(user, session.id, session.refreshToken));
 }
 
@@ -166,7 +177,7 @@ export async function revokeSession(req: Request, res: Response): Promise<void> 
     return;
   }
 
-  const sessionId = parseSessionId(req.params.id);
+  const sessionId = parseUuid(req.params.id);
   if (!sessionId) {
     res.status(400).json({ error: 'Invalid session id.' });
     return;
@@ -193,5 +204,5 @@ export async function me(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  res.json({ user });
+  res.json({ user, scopes: scopesForRole(user.role) });
 }

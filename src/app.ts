@@ -1,6 +1,7 @@
 import express, { NextFunction, Request, Response } from 'express';
 import cors from 'cors';
 import authRoutes from './routes/authRoutes';
+import adminRoutes from './routes/adminRoutes';
 import { checkDatabase } from './db';
 import { config } from './config';
 
@@ -29,6 +30,7 @@ export function createApp() {
   });
 
   app.use('/api/auth', authRoutes);
+  app.use('/api/admin', adminRoutes);
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not found.' });

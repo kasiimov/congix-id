@@ -6,6 +6,7 @@ import { findUserByEmail } from '../users';
 import { sendPasswordResetEmail, sendVerificationEmail } from '../emails';
 import { hashPassword } from '../passwords';
 import { revokeAllSessions } from '../sessions';
+import { recordAudit } from '../audit';
 
 const GENERIC_VERIFY_SENT = 'If that address exists, a verification email has been sent.';
 const GENERIC_RESET_SENT = 'If that address exists, a password reset email has been sent.';
@@ -89,6 +90,7 @@ export async function confirmPasswordReset(req: Request, res: Response): Promise
   // A reset is a recovery action: every device that was signed in must be out.
   await revokeAllSessions(userId);
   await invalidateAuthTokens(userId, 'reset_password');
+  await recordAudit({ actorId: userId, action: 'password_reset' }, req);
 
   res.json({ message: 'Password updated. All sessions were signed out.' });
 }

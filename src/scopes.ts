@@ -1,0 +1,9 @@
+export const SCOPES_BY_ROLE: Record<string, readonly string[]> = {
+  student: ['profile:read'],
+  teacher: ['profile:read', 'courses:manage'],
+  admin: ['profile:read', 'admin:users', 'admin:roles', 'audit:read'],
+};
+
+export function scopesForRole(role: string): string[] {
+  return [...(SCOPES_BY_ROLE[role] ?? [])];
+}

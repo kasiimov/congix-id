@@ -12,7 +12,8 @@ import {
   startTotpSetup,
 } from '../twoFactor';
 import { totpUri, verifyTotp } from '../totp';
-import { findPublicUser } from '../users';
+import { findPublicUser, isUserBlocked } from '../users';
+import { recordAudit } from '../audit';
 import {
   parseTwoFactorCodeInput,
   parseTwoFactorDisableInput,
@@ -62,6 +63,7 @@ export async function enableTwoFactor(req: Request, res: Response): Promise<void
   }
 
   const recoveryCodes = await enableTotp(req.user.userId);
+  await recordAudit({ actorId: req.user.userId, action: '2fa_enabled' }, req);
   res.json({
     message: 'Two-factor authentication enabled.',
     // Shown once: only hashes are stored, so they cannot be retrieved later.
@@ -104,6 +106,7 @@ export async function disableTwoFactor(req: Request, res: Response): Promise<voi
   }
 
   await disableTotp(req.user.userId);
+  await recordAudit({ actorId: req.user.userId, action: '2fa_disabled' }, req);
   res.json({ message: 'Two-factor authentication disabled.' });
 }
 
@@ -126,6 +129,11 @@ export async function verifyTwoFactor(req: Request, res: Response): Promise<void
     return;
   }
 
+  if (await isUserBlocked(userId)) {
+    res.status(403).json({ error: 'Account is blocked.' });
+    return;
+  }
+
   const state = await getTwoFactorState(userId);
   if (!state.enabled || !state.secret) {
     res.status(401).json({ error: 'Invalid or expired login ticket.' });
@@ -140,5 +148,6 @@ export async function verifyTwoFactor(req: Request, res: Response): Promise<void
   }
 
   const session = await createSession(userId, sessionContext(req));
+  await recordAudit({ actorId: userId, action: 'login' }, req);
   res.json(accessTokenResponse(user, session.id, session.refreshToken));
 }

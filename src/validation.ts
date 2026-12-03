@@ -143,8 +143,42 @@ export function parseRefreshInput(body: unknown): ParseResult<RefreshInput> {
   return { ok: true, value: { refreshToken } };
 }
 
-export function parseSessionId(value: unknown): string | null {
+export function parseUuid(value: unknown): string | null {
   return typeof value === 'string' && UUID_PATTERN.test(value) ? value : null;
+}
+
+export const ASSIGNABLE_ROLES = ['student', 'teacher', 'admin'] as const;
+
+export type AssignableRole = (typeof ASSIGNABLE_ROLES)[number];
+
+export interface RoleInput {
+  role: AssignableRole;
+}
+
+export interface PaginationInput {
+  limit: number;
+  offset: number;
+}
+
+export function parseRoleInput(body: unknown): ParseResult<RoleInput> {
+  const role = (readString(asObject(body), 'role') ?? '').trim().toLowerCase();
+
+  if (!ASSIGNABLE_ROLES.includes(role as AssignableRole)) {
+    return invalid(`Role must be one of: ${ASSIGNABLE_ROLES.join(', ')}.`);
+  }
+
+  return { ok: true, value: { role: role as AssignableRole } };
+}
+
+export function parsePagination(query: unknown): PaginationInput {
+  const source = asObject(query);
+  const rawLimit = typeof source.limit === 'string' ? Number(source.limit) : Number.NaN;
+  const rawOffset = typeof source.offset === 'string' ? Number(source.offset) : Number.NaN;
+
+  return {
+    limit: Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 100) : 50,
+    offset: Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0,
+  };
 }
 
 export interface TwoFactorCodeInput {

@@ -1,27 +1,45 @@
 import jwt, { JwtPayload, SignOptions } from 'jsonwebtoken';
 import { config } from './config';
+import { scopesForRole } from './scopes';
 import { PublicUser } from './users';
 
 const TWO_FACTOR_TICKET_TTL = '5m';
 
 export function signAccessToken(user: PublicUser, sessionId: string): string {
   return jwt.sign(
-    { userId: user.id, email: user.email, role: user.role, sid: sessionId },
+    {
+      userId: user.id,
+      email: user.email,
+      role: user.role,
+      sid: sessionId,
+      // Informational for downstream services; this API always re-reads the
+      // role from the database before authorising anything.
+      scopes: scopesForRole(user.role),
+    },
     config.jwtSecret,
     { expiresIn: config.accessTokenTtl as SignOptions['expiresIn'] },
   );
+}
+
+export interface TokenResponse {
+  token: string;
+  refreshToken: string;
+  expiresIn: string;
+  user: PublicUser;
+  scopes: string[];
 }
 
 export function accessTokenResponse(
   user: PublicUser,
   sessionId: string,
   refreshToken: string,
-): { token: string; refreshToken: string; expiresIn: string; user: PublicUser } {
+): TokenResponse {
   return {
     token: signAccessToken(user, sessionId),
     refreshToken,
     expiresIn: config.accessTokenTtl,
     user,
+    scopes: scopesForRole(user.role),
   };
 }
 

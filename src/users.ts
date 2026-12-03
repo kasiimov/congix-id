@@ -34,3 +34,11 @@ export async function findUserByEmail(email: string): Promise<PublicUser | undef
   ]);
   return result.rows[0];
 }
+
+export async function isUserBlocked(userId: string): Promise<boolean> {
+  const result = await pool.query<{ blocked: boolean }>(
+    'SELECT ("blockedAt" IS NOT NULL) AS blocked FROM users WHERE id = $1',
+    [userId],
+  );
+  return result.rows[0]?.blocked ?? false;
+}

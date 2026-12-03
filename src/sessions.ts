@@ -97,13 +97,26 @@ export async function rotateSession(
   }
 }
 
-export async function isSessionActive(sessionId: string, userId: string): Promise<boolean> {
-  const result = await pool.query(
-    `SELECT 1 FROM sessions
-      WHERE id = $1 AND "userId" = $2 AND "revokedAt" IS NULL AND "expiresAt" > now()`,
+export interface ActiveSession {
+  role: string;
+  email: string;
+}
+
+/**
+ * The session must be alive and the caller gets the *current* role and email,
+ * so a role change or an account edit applies without waiting for token expiry.
+ */
+export async function getActiveSession(
+  sessionId: string,
+  userId: string,
+): Promise<ActiveSession | null> {
+  const result = await pool.query<ActiveSession>(
+    `SELECT u.role, u.email FROM sessions s
+       JOIN users u ON u.id = s."userId"
+      WHERE s.id = $1 AND s."userId" = $2 AND s."revokedAt" IS NULL AND s."expiresAt" > now()`,
     [sessionId, userId],
   );
-  return result.rowCount === 1;
+  return result.rows[0] ?? null;
 }
 
 export async function revokeSessionByToken(refreshToken: string): Promise<boolean> {

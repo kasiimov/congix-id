@@ -10,8 +10,8 @@
 | M2 | Защита от перебора | rate limit на `/login`, `/register`, `/refresh`, блокировка по IP+аккаунту, одинаковое время ответа для «нет пользователя» и «неверный пароль» | готово, E2E 10/10 |
 | M3 | Почта | подтверждение email и сброс пароля: одноразовые токены (хеш в БД, TTL, cooldown), общий ответ на неизвестный адрес, сброс пароля отзывает все сессии, отправка через SMTP | готово, E2E 27/27 (доставка проверена SMTP-сервером) |
 | M4 | 2FA | TOTP (RFC 6238) без зависимостей, секрет шифруется в БД, резервные коды хешами, двухшаговый логин через короткоживущий ticket | готово, E2E 31/31 |
-| M5 | Роли и скоупы | `scopes` в токене, middleware `requireScope`, админ-эндпоинты выдачи ролей, аудит | следующее |
-| M6 | OAuth 2.0 / OIDC | реестр клиентов, authorization code + PKCE, `/oauth/token`, `/.well-known/openid-configuration`, JWKS, `userinfo` | позже |
+| M5 | Роли и скоупы | `scopes` в токене, роли читаются из БД на каждом запросе, `requireScope`, админ-эндпоинты (пользователи, роли, блокировка), аудит | готово, E2E 27/27 |
+| M6 | OAuth 2.0 / OIDC | реестр клиентов, authorization code + PKCE, `/oauth/token`, `/.well-known/openid-configuration`, JWKS, `userinfo` | следующее |
 | M7 | Эксплуатация | allowlist CORS, security headers, структурные логи, метрики, тесты и CI, документация API | позже |
 
 ## Устройство кода
@@ -19,10 +19,11 @@
 - `src/controllers/authController.ts` — регистрация, вход (с шагом 2FA), refresh, logout, сессии, `me`.
 - `src/controllers/accountController.ts` — подтверждение email и сброс пароля.
 - `src/controllers/twoFactorController.ts` — setup/enable/disable 2FA и второй шаг логина.
-- `src/sessions.ts` — refresh-сессии; `src/authTokens.ts` — одноразовые токены почты.
+- `src/controllers/adminController.ts` — пользователи, роли, блокировка, аудит.
+- `src/sessions.ts` — refresh-сессии и текущая роль; `src/authTokens.ts` — токены почты.
 - `src/totp.ts` — TOTP; `src/twoFactor.ts` — состояние 2FA и резервные коды; `src/crypto.ts` — AES-256-GCM и HMAC.
-- `src/tokens.ts` — подпись access-токенов и 2FA-тикетов; `src/passwords.ts` — bcrypt.
-- `src/users.ts` — тип и выборки пользователя; `src/emails.ts` + `src/mailer.ts` — письма.
+- `src/tokens.ts` — подпись access-токенов и 2FA-тикетов; `src/scopes.ts` — скоупы ролей; `src/audit.ts` — аудит.
+- `src/passwords.ts` — bcrypt; `src/users.ts` — тип и выборки пользователя; `src/emails.ts` + `src/mailer.ts` — письма.
 - `src/rateLimit.ts` — лимиты; `src/validation.ts` — разбор входных данных; `db/schema.sql` — схема.
 
 ## Правила, которых держимся на всех этапах
@@ -30,6 +31,7 @@
 - Секреты только в окружении; `.env` не в git, секрет, попавший в историю, считается скомпрометированным.
 - Пароли — bcrypt cost 12, не длиннее 72 байт (ограничение bcrypt), в ответах никогда нет хеша.
 - Токены и коды — случайные ≥ 32 байта, в БД только хеш (TOTP-секрет — шифртекст AES-256-GCM), одноразовые, с TTL.
+- Права проверяются по роли из БД на каждом запросе, а не по данным в токене.
 - Ошибки не раскрывают, существует ли email.
 - Каждый этап заканчивается проверкой: typecheck, build и E2E на временном PostgreSQL.
 
@@ -54,26 +56,36 @@
 ## M3 — чек-лист
 
 - [x] Таблица `auth_tokens`: `userId`, `purpose` (`verify_email` / `reset_password`), хеш, `expiresAt`, `usedAt`.
-- [x] `users.emailVerifiedAt` (миграция через `ADD COLUMN IF NOT EXISTS`), флаг `emailVerified` в ответах о пользователе.
+- [x] `users.emailVerifiedAt`, флаг `emailVerified` в ответах о пользователе.
 - [x] `POST /api/auth/verify-email/request` и `/confirm`; письмо на регистрации, cooldown 60 с на повторную отправку.
 - [x] `POST /api/auth/password/reset/request` и `/confirm`; после сброса отзываются все сессии и остальные reset-токены.
-- [x] Одинаковый ответ 202 для существующего и несуществующего адреса (не раскрываем базу).
-- [x] SMTP через nodemailer (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`); без SMTP письма пишутся в лог только в dev, в production конфиг требует `SMTP_HOST`.
-- [x] E2E: одноразовость, cooldown, сброс пароля убивает сессии, старый пароль перестаёт работать, токен не попадает в лог при SMTP (27 проверок).
+- [x] Одинаковый ответ 202 для существующего и несуществующего адреса.
+- [x] SMTP через nodemailer; без SMTP письма пишутся в лог только в dev, в production конфиг требует `SMTP_HOST`.
+- [x] E2E: одноразовость, cooldown, сброс пароля убивает сессии, токен не попадает в лог при SMTP (27 проверок).
 
 ## M4 — чек-лист
 
-- [x] TOTP (RFC 6238) на `node:crypto`: base32-секрет, 6 цифр, шаг 30 с, окно ±1 шаг, сравнение через `timingSafeEqual`.
+- [x] TOTP (RFC 6238) на `node:crypto`: base32-секрет, 6 цифр, шаг 30 с, окно ±1 шаг, `timingSafeEqual`.
 - [x] Секрет TOTP хранится как AES-256-GCM-шифртекст (`DATA_ENCRYPTION_KEY`, иначе `JWT_SECRET`), `/me` его не отдаёт.
-- [x] `POST /api/auth/2fa/setup` (секрет + `otpauth://`-ссылка), `/2fa/enable` (подтверждение кодом, 10 резервных кодов один раз), `/2fa/disable` (пароль + код или резервный код).
-- [x] Логин при включённой 2FA: пароль → `2faTicket` на 5 минут → `POST /api/auth/2fa/verify` выдаёт сессию; тикет не принимается как access-токен.
-- [x] Резервные коды: одноразовые, хранятся HMAC-хешами, повторный ввод отклоняется.
-- [x] E2E: setup/enable/disable, неверный код, тикет вместо токена, повтор резервного кода, вход без 2FA-шага невозможен (31 проверка).
+- [x] `/2fa/setup`, `/2fa/enable` (10 резервных кодов один раз), `/2fa/disable` (пароль + код или резервный код).
+- [x] Логин при 2FA: пароль → `2faTicket` на 5 минут → `/2fa/verify` выдаёт сессию; тикет не принимается как access-токен.
+- [x] Резервные коды: одноразовые, HMAC-хеши, повторный ввод отклоняется.
+- [x] E2E: setup/enable/disable, неверный код, тикет вместо токена, повтор кода, вход без 2FA-шага невозможен (31 проверка).
 
-## M5 — чек-лист (следующее)
+## M5 — чек-лист
 
-- [ ] Таблица `scopes`/`role_scopes` (или константы на роль) и выдача `scopes` в access-токене.
-- [ ] Middleware `requireScope('admin:users')`, отказ 403 без нужного скоупа.
-- [ ] Админ-эндпоинты: список пользователей с пагинацией, смена роли, блокировка аккаунта (с отзывом сессий).
-- [ ] Аудит: таблица `audit_log` (актор, действие, цель, IP, время) для входов, смены роли и 2FA.
-- [ ] E2E: доступ по скоупу, 403 без него, блокировка убивает сессии, записи аудита.
+- [x] Скоупы по ролям (`profile:read`, `courses:manage`, `admin:users`, `admin:roles`, `audit:read`) и `scopes` в access-токене и ответах логина/`me`.
+- [x] Роль и email берутся из БД на каждом запросе: смена роли действует на живую сессию, старый токен не даёт лишних прав.
+- [x] `requireScope`, отказ 403 с именем недостающего скоупа.
+- [x] `GET /api/admin/users` (пагинация, поиск, `total`), `PATCH /api/admin/users/:id/role`, `POST .../block` и `.../unblock`.
+- [x] Блокировка отзывает все сессии, блокированный логин получает 403; нельзя менять роль и блокировать себя.
+- [x] `audit_log`: входы, смена роли, блокировка/разблокировка, 2FA, сброс пароля; `GET /api/admin/audit` под скоупом.
+- [x] E2E: 403 без скоупа, роль из БД на старом токене, пагинация/поиск, блокировка и разблокировка, записи аудита (27 проверок).
+
+## M6 — чек-лист (следующее)
+
+- [ ] Таблица `oauth_clients` (id, secret hash, redirect URIs, scopes) и админ-эндпоинт регистрации клиента.
+- [ ] `GET /oauth/authorize` с `response_type=code`, `client_id`, `redirect_uri`, `state`, `code_challenge` (PKCE S256).
+- [ ] `POST /oauth/token`: обмен кода (одноразовый, TTL 5 мин) и `refresh_token` с проверкой PKCE.
+- [ ] `GET /.well-known/openid-configuration`, `GET /oauth/jwks.json` (RS256-ключ из env) и `GET /oauth/userinfo`.
+- [ ] E2E: полный code-flow с PKCE, отказ без/с неверным verifier, одноразовость кода, userinfo по выданному токену.
