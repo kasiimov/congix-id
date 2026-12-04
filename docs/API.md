@@ -26,7 +26,7 @@
 
 | Метод и путь | Тело | Успех |
 |---|---|---|
-| `POST /api/auth/register` | `email`, `password`, `name?`, `role?` (`student` / `teacher`) | `201` + токены + `user` + `scopes` |
+| `POST /api/auth/register` | `email`, `password`, `name?` — всегда создаётся обычный аккаунт с ролью `user` | `201` + токены + `user` + `scopes` |
 | `POST /api/auth/login` | `email`, `password` | `200` + токены, либо `{ twoFactorRequired: true, ticket }` |
 | `POST /api/auth/refresh` | `refreshToken` | `200` + новая пара токенов (старый refresh отзывается) |
 | `POST /api/auth/logout` | `refreshToken` | `204`, идемпотентно |
@@ -42,7 +42,7 @@
   "token": "<jwt>",
   "refreshToken": "<opaque>",
   "expiresIn": "15m",
-  "user": { "id": "uuid", "email": "a@b.c", "name": null, "role": "student", "emailVerified": false },
+  "user": { "id": "uuid", "email": "a@b.c", "name": null, "role": "user", "emailVerified": false },
   "scopes": ["profile:read"]
 }
 ```
@@ -64,6 +64,7 @@ TOTP (RFC 6238), 6 цифр, шаг 30 секунд, окно ±1 шаг.
 
 | Метод и путь | Доступ | Тело | Успех |
 |---|---|---|---|
+| `GET /api/auth/2fa` | Bearer | — | `200` + `{ enabled }` |
 | `POST /api/auth/2fa/setup` | Bearer | — | `200` + `secret` + `otpauthUrl` |
 | `POST /api/auth/2fa/enable` | Bearer | `code` | `200` + `recoveryCodes` (10 штук, показываются один раз) |
 | `POST /api/auth/2fa/disable` | Bearer | `password`, `code` (TOTP или резервный) | `200` |
@@ -77,9 +78,12 @@ TOTP (RFC 6238), 6 цифр, шаг 30 секунд, окно ±1 шаг.
 
 | Роль | Скоупы |
 |---|---|
+| `user` (по умолчанию при регистрации) | `profile:read` |
 | `student` | `profile:read` |
 | `teacher` | `profile:read`, `courses:manage` |
 | `admin` | `profile:read`, `admin:users`, `admin:roles`, `admin:clients`, `audit:read` |
+
+Самостоятельная регистрация всегда создаёт роль `user`: выбор «студент/преподаватель» убран. Роли `student` и `teacher` остаются в базе для продуктов, которые выдают их позже, и назначаются администратором через `PATCH /api/admin/users/:id/role`.
 
 | Метод и путь | Скоуп |
 |---|---|
@@ -142,6 +146,19 @@ curl -X POST "$APP_URL/oauth/token" \
 Только для confidential-клиентов: `grant_type=client_credentials`, `client_id`, `client_secret`, `scope?` (по умолчанию все скоупы клиента). Ответ — `access_token`, `token_type`, `expires_in`, `scope`, без refresh-токена и без `id_token`. Такой токен действует только в `/oauth/userinfo` (возвращает `sub` = `client_id`); пользовательские эндпоинты его отклоняют. Public-клиент получает `unauthorized_client`, скоуп вне списка клиента — `invalid_scope`.
 
 Машинные токены хранятся в `client_tokens`, поэтому их можно отозвать досрочно: `POST /api/admin/oauth/clients/:clientId/revoke-tokens` (скоуп `admin:clients`) возвращает `{ "revoked": N }`, после чего отозванный токен сразу получает `401`. Новый токен выдаётся тем же `client_credentials`.
+
+## Веб-интерфейс
+
+Статический SPA живёт в `public/` и раздаётся самим API, без сборки и внешних CDN:
+
+| Метод и путь | Описание |
+|---|---|
+| `GET /app` | Экран входа, регистрации, дашборд (обзор, 2FA, сессии, админка, OAuth-клиенты) |
+| `GET /verify-email?token=…` | Подтверждение почты по ссылке из письма |
+| `GET /reset-password?token=…` | Установка нового пароля по ссылке из письма |
+| `GET /app/*` | Ассеты: `app.js`, `styles.css`, `favicon.svg` |
+
+Страницы отдаются с `Cache-Control: no-store` и CSP (`default-src 'self'`, без inline-скриптов и внешних источников). Access-токен хранится только в памяти вкладки, refresh-токен — в `localStorage` и ротируется сервером; при 401 клиент один раз обновляет пару токенов и повторяет запрос. `GET /` по-прежнему отвечает JSON.
 
 ## Служебные эндпоинты
 

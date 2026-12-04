@@ -1,4 +1,5 @@
 import express, { NextFunction, Request, Response } from 'express';
+import { join } from 'node:path';
 import cors from 'cors';
 import authRoutes from './routes/authRoutes';
 import adminRoutes from './routes/adminRoutes';
@@ -8,6 +9,20 @@ import { checkDatabase } from './db';
 import { config } from './config';
 import { requestLogging, securityHeaders } from './httpMiddleware';
 import { renderMetrics } from './metrics';
+
+const publicDir = join(__dirname, '..', 'public');
+
+// The SPA runs entirely on its own JS: no inline scripts, no third-party origins.
+const UI_CSP = [
+  "default-src 'self'",
+  "base-uri 'none'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "connect-src 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
 
 export function createApp() {
   const app = express();
@@ -36,6 +51,25 @@ export function createApp() {
   app.get('/', (_req, res) => {
     res.json({ message: 'Congix ID API is running' });
   });
+
+  // Static assets for the web UI. The pages themselves are the same shell,
+  // because routing, including email links, happens in the browser.
+  app.use(
+    '/app',
+    express.static(publicDir, {
+      index: false,
+      // `/app` itself is the SPA shell below; assets are cached by filename.
+      redirect: false,
+      maxAge: config.isProduction ? '1h' : 0,
+    }),
+  );
+
+  const sendUi = (_req: Request, res: Response): void => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Security-Policy', UI_CSP);
+    res.sendFile(join(publicDir, 'index.html'));
+  };
+  app.get(['/app', '/verify-email', '/reset-password'], sendUi);
 
   app.get('/health', async (_req, res) => {
     const database = await checkDatabase();

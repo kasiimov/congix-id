@@ -1,4 +1,6 @@
-export const REGISTERABLE_ROLES = ['student', 'teacher'] as const;
+// Self-registration always creates a plain account; roles are assigned later
+// by the product that needs them, never chosen by the person signing up.
+export const REGISTERABLE_ROLES = ['user'] as const;
 
 export type RegisterableRole = (typeof REGISTERABLE_ROLES)[number];
 
@@ -45,7 +47,7 @@ export function parseRegisterInput(body: unknown): ParseResult<RegisterInput> {
   const email = normalizeEmail(readString(input, 'email'));
   const password = readString(input, 'password') ?? '';
   const name = (readString(input, 'name') ?? '').trim();
-  const role = (readString(input, 'role') ?? 'student').trim().toLowerCase();
+  const role = (readString(input, 'role') ?? 'user').trim().toLowerCase();
 
   if (!email || email.length > MAX_EMAIL_LENGTH || !EMAIL_PATTERN.test(email)) {
     return invalid('A valid email address is required.');
@@ -147,7 +149,7 @@ export function parseUuid(value: unknown): string | null {
   return typeof value === 'string' && UUID_PATTERN.test(value) ? value : null;
 }
 
-export const ASSIGNABLE_ROLES = ['student', 'teacher', 'admin'] as const;
+export const ASSIGNABLE_ROLES = ['user', 'student', 'teacher', 'admin'] as const;
 
 export type AssignableRole = (typeof ASSIGNABLE_ROLES)[number];
 

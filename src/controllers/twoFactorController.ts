@@ -21,6 +21,17 @@ import {
   parseTwoFactorVerifyInput,
 } from '../validation';
 
+/** Lets the web UI show the right 2FA state without starting a new setup. */
+export async function twoFactorStatus(req: Request, res: Response): Promise<void> {
+  if (!req.user) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+
+  const state = await getTwoFactorState(req.user.userId);
+  res.json({ enabled: state.enabled });
+}
+
 export async function setupTwoFactor(req: Request, res: Response): Promise<void> {
   if (!req.user) {
     res.status(401).json({ error: 'Authentication required.' });

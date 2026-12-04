@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#06070d" />
+    <meta name="description" content="Congix ID — единый аккаунт, двухфакторная защита и OAuth 2.0 для продуктов Congix." />
+    <title>Congix ID — единый вход</title>
+    <link rel="icon" href="/app/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/app/styles.css" />
+  </head>
+  <body>
+    <div class="aurora" aria-hidden="true">
+      <span class="aurora__blob aurora__blob--one"></span>
+      <span class="aurora__blob aurora__blob--two"></span>
+      <span class="aurora__blob aurora__blob--three"></span>
+      <span class="aurora__grid"></span>
+    </div>
+
+    <div id="app" class="app-root">
+      <div class="boot">
+        <span class="boot__mark"></span>
+        <span class="boot__text">Congix ID</span>
+      </div>
+    </div>
+
+    <div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
+    <div id="modal-root"></div>
+
+    <script type="module" src="/app/app.js"></script>
+  </body>
+</html>

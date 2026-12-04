@@ -19,6 +19,7 @@ import {
   disableTwoFactor,
   enableTwoFactor,
   setupTwoFactor,
+  twoFactorStatus,
   verifyTwoFactor,
 } from '../controllers/twoFactorController';
 import { requireAuth } from '../middleware/auth';
@@ -55,6 +56,7 @@ router.post('/verify-email/request', ipLimit, requestEmailVerification);
 router.post('/verify-email/confirm', confirmEmailVerification);
 router.post('/password/reset/request', ipLimit, requestPasswordReset);
 router.post('/password/reset/confirm', confirmPasswordReset);
+router.get('/2fa', requireAuth, twoFactorStatus);
 router.post('/2fa/verify', ipLimit, verifyTwoFactor);
 router.post('/2fa/setup', requireAuth, setupTwoFactor);
 router.post('/2fa/enable', requireAuth, enableTwoFactor);

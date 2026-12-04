@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS users (
   email text NOT NULL UNIQUE,
   password text NOT NULL,
   name text,
-  role text NOT NULL DEFAULT 'student' CHECK (role IN ('student', 'teacher', 'admin')),
+  role text NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'student', 'teacher', 'admin')),
   "emailVerifiedAt" timestamptz,
   "totpSecret" text,
   "totpEnabledAt" timestamptz,
@@ -18,6 +18,13 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS "emailVerifiedAt" timestamptz;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS "totpSecret" text;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS "totpEnabledAt" timestamptz;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS "blockedAt" timestamptz;
+
+-- Self-registration creates plain accounts. `student` and `teacher` stay valid
+-- values for products that assign them later, so existing rows keep working.
+ALTER TABLE users ALTER COLUMN role SET DEFAULT 'user';
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+ALTER TABLE users ADD CONSTRAINT users_role_check
+  CHECK (role IN ('user', 'student', 'teacher', 'admin'));
 
 CREATE INDEX IF NOT EXISTS users_role_idx ON users (role);
 

@@ -15,7 +15,7 @@ const password = 'supersecret1';
 const health = await call('GET', '/health');
 check('health 200', health.status === 200 && health.data?.status === 'ok', health.data);
 
-const reg = await call('POST', '/api/auth/register', { body: { email, password, name: 'E2E', role: 'student' } });
+const reg = await call('POST', '/api/auth/register', { body: { email, password, name: 'E2E' } });
 check('register 201', reg.status === 201, reg.data);
 check('register returns access token', typeof reg.data?.token === 'string' && reg.data.token.split('.').length === 3);
 check('register returns refresh token', typeof reg.data?.refreshToken === 'string' && reg.data.refreshToken.length >= 40);
