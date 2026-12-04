@@ -21,6 +21,9 @@ export async function cleanupExpired(): Promise<void> {
     );
     await pool.query(`DELETE FROM client_tokens WHERE "expiresAt" < now() - interval '1 day'`);
     await pool.query(
+      `DELETE FROM social_login_codes WHERE "expiresAt" < now() - interval '1 day'`,
+    );
+    await pool.query(
       `DELETE FROM consent_tickets WHERE "expiresAt" < now() - interval '1 day'`,
     );
   } catch (error) {

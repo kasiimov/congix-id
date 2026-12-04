@@ -22,6 +22,12 @@ import {
   twoFactorStatus,
   verifyTwoFactor,
 } from '../controllers/twoFactorController';
+import {
+  exchangeSocialCode,
+  listSocialProviders,
+  socialCallback,
+  startSocialLogin,
+} from '../controllers/socialController';
 import { requireAuth } from '../middleware/auth';
 import { rateLimit } from '../rateLimit';
 import { config } from '../config';
@@ -56,6 +62,13 @@ router.post('/verify-email/request', ipLimit, requestEmailVerification);
 router.post('/verify-email/confirm', confirmEmailVerification);
 router.post('/password/reset/request', ipLimit, requestPasswordReset);
 router.post('/password/reset/confirm', confirmPasswordReset);
+// Social sign-in: the browser is redirected to the provider and comes back
+// with a one-time code that the SPA exchanges for tokens.
+router.get('/oauth/providers', listSocialProviders);
+router.post('/oauth/exchange', ipLimit, exchangeSocialCode);
+router.get('/oauth/:provider/callback', socialCallback);
+router.get('/oauth/:provider', startSocialLogin);
+
 router.get('/2fa', requireAuth, twoFactorStatus);
 router.post('/2fa/verify', ipLimit, verifyTwoFactor);
 router.post('/2fa/setup', requireAuth, setupTwoFactor);

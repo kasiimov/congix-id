@@ -28,6 +28,19 @@ ALTER TABLE users ADD CONSTRAINT users_role_check
 
 CREATE INDEX IF NOT EXISTS users_role_idx ON users (role);
 
+-- One-time code handed to the SPA after a social sign-in redirect, so access
+-- and refresh tokens never appear in a URL or browser history.
+CREATE TABLE IF NOT EXISTS social_login_codes (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  "codeHash" text NOT NULL UNIQUE,
+  "userId" uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  "expiresAt" timestamptz NOT NULL,
+  "usedAt" timestamptz,
+  "createdAt" timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS social_login_codes_expiry_idx ON social_login_codes ("expiresAt");
+
 -- Refresh-token sessions. Only a SHA-256 hash of the token is stored, so a
 -- database leak cannot be replayed against the API.
 CREATE TABLE IF NOT EXISTS sessions (

@@ -4,6 +4,8 @@
    refresh token lives in localStorage and is rotated by the server.
    ========================================================================== */
 
+import { bindLangSwitcher, infoSections, langSwitcher, t } from './i18n.js';
+
 const app = document.getElementById('app');
 const toastRoot = document.getElementById('toasts');
 const modalRoot = document.getElementById('modal-root');
@@ -163,8 +165,8 @@ function logoMark(size = '') {
   return `<span class="mark ${size}">
     <span class="mark__glyph" aria-hidden="true">
       <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path d="M12 2.8 5 5.9v5.4c0 4.5 2.9 7.7 7 9.3 4.1-1.6 7-4.8 7-9.3V5.9l-7-3.1Z" stroke="rgba(255,255,255,.92)" stroke-width="1.5" fill="rgba(255,255,255,.14)" stroke-linejoin="round"/>
-        <path d="m9.2 11.6 2 2 3.7-4" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M12 2.6 5 5.8v5.4c0 4.5 2.9 7.7 7 9.3 4.1-1.6 7-4.8 7-9.3V5.8l-7-3.2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+        <circle cx="12" cy="11.8" r="2.3" fill="#3b82f6"/>
       </svg>
     </span>
     <span class="mark__name">Congix <span>ID</span></span>
@@ -222,14 +224,24 @@ const ERROR_MAP = {
   'Password is required.': 'Введите пароль.',
 };
 
+// Messages that must follow the selected UI language.
+const ERROR_KEYS = {
+  'Invalid email or password.': 'errInvalidCredentials',
+  'Email is already registered.': 'errEmailRegistered',
+  'Account is blocked.': 'errBlocked',
+  'Invalid or expired sign-in code.': 'socialExpired',
+};
+
 function humanizeError(message, status) {
+  if (ERROR_KEYS[message]) return t(ERROR_KEYS[message]);
   if (ERROR_MAP[message]) return ERROR_MAP[message];
+  if (!message) return t('errGeneric');
   if (message?.startsWith('Missing required scope')) return 'Недостаточно прав для этого действия.';
   if (message?.startsWith('Invalid redirect URI')) return 'Некорректный redirect URI.';
-  if (status === 429) return 'Слишком много попыток. Подождите немного и повторите.';
-  if (status === 503) return 'Сервис временно недоступен. Попробуйте позже.';
-  if (status >= 500) return 'Что-то пошло не так на сервере. Попробуйте ещё раз.';
-  return message || 'Не удалось выполнить запрос.';
+  if (status === 429) return t('errRateLimited');
+  if (status === 503) return t('errGeneric');
+  if (status >= 500) return t('errGeneric');
+  return message;
 }
 
 let refreshPromise = null;
@@ -538,24 +550,108 @@ const BRAND_PANEL = `
   </section>
 `;
 
-function authScreen({ title, subtitle, content, tabs = '' }) {
+const SOCIAL_ICONS = {
+  google: `<svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.9h5.4a4.6 4.6 0 0 1-2 3v2.5h3.2c1.9-1.7 3-4.3 3-7.4Z" fill="#4285F4"/>
+    <path d="M12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3.1v2.6A10 10 0 0 0 12 22Z" fill="#34A853"/>
+    <path d="M6.4 14a6 6 0 0 1 0-3.9V7.5H3.1a10 10 0 0 0 0 9l3.3-2.5Z" fill="#FBBC05"/>
+    <path d="M12 6c1.5 0 2.8.5 3.8 1.5l2.8-2.8A10 10 0 0 0 3.1 7.5l3.3 2.6C7.2 7.8 9.4 6 12 6Z" fill="#EA4335"/>
+  </svg>`,
+  github: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/>
+    <path d="M9 18c-4.51 2-5-2-7-2"/>
+  </svg>`,
+  gitlab: `<svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M12 21.5 2.5 14l3.2-9.5 3.3 9.5h6L18.3 4.5 21.5 14 12 21.5Z" fill="#FC6D26"/>
+    <path d="M12 21.5 8.9 14h6.2L12 21.5Z" fill="#E24329"/>
+  </svg>`,
+  yandex: `<svg viewBox="0 0 24 24" aria-hidden="true">
+    <rect width="24" height="24" rx="7" fill="#FC3F1D"/>
+    <path d="M13.6 18h2.3V6h-3.4c-2.4 0-4.1 1.4-4.1 3.7 0 1.8.9 2.9 2.5 3.6l-2.8 4.7h2.5l2.6-4.5h.4V18Zm0-10.3v4.4h-1c-1.3 0-2.1-.8-2.1-2.2 0-1.5.8-2.2 2.1-2.2h1Z" fill="#fff"/>
+  </svg>`,
+};
+
+function authFooter() {
+  return `
+    <footer class="auth-bottom">
+      <span class="auth-bottom__hint">${t('incognito')}</span>
+      <div class="auth-bottom__links">
+        ${langSwitcher()}
+        <a href="#/help">${t('help')}</a>
+        <a href="#/support">${t('support')}</a>
+        <a href="#/privacy">${t('privacy')}</a>
+        <a href="#/terms">${t('terms')}</a>
+        <span class="auth-bottom__copy">© ${new Date().getFullYear()} Congix</span>
+      </div>
+    </footer>
+  `;
+}
+
+function authScreen({ title, subtitle, content, wide = false }) {
   document.body.dataset.screen = 'auth';
   app.innerHTML = `
-    <div class="screen-auth">
-      ${BRAND_PANEL}
-      <section class="auth-col">
-        <div class="auth-card">
-          <div class="auth-card__mobile-logo">${logoMark()}</div>
-          <div class="auth-card__head">
-            <h1 class="auth-card__title">${title}</h1>
-            ${subtitle ? `<p class="auth-card__sub">${subtitle}</p>` : ''}
-          </div>
-          ${tabs}
-          ${content}
-        </div>
+    <div class="auth-bg" aria-hidden="true"><img src="/app/bg.jpg" alt="" /></div>
+    <main class="auth-page">
+      <section class="login-card ${wide ? 'login-card--wide' : ''}">
+        <div class="login-card__brand">${logoMark('mark--sm')}</div>
+        <h1>${title}</h1>
+        ${subtitle ? `<p class="login-card__sub">${subtitle}</p>` : ''}
+        ${content}
       </section>
-    </div>
+      <p class="auth-tagline">${t('tagline')}<br /><a href="#/help">${t('learnMore')}</a></p>
+      ${authFooter()}
+    </main>
   `;
+  bindLangSwitcher(app, () => renderRoute());
+}
+
+function socialBlock() {
+  return `
+    <div class="divider">${t('orVia')}</div>
+    <div class="social-row" id="social-row">
+      ${Object.entries(SOCIAL_ICONS)
+        .map(
+          ([id, svg]) =>
+            `<button class="social-icon" type="button" data-social="${id}" aria-label="${id}" title="${id}">${svg}</button>`,
+        )
+        .join('')}
+    </div>
+    <p class="auth-note" id="social-note" hidden></p>
+  `;
+}
+
+async function bindSocial() {
+  const row = $('#social-row');
+  if (!row) return;
+
+  try {
+    const data = await api('/api/auth/oauth/providers', { auth: false });
+    const providers = data.providers ?? [];
+
+    for (const provider of providers) {
+      const button = row.querySelector(`[data-social="${provider.id}"]`);
+      if (!button) continue;
+
+      if (provider.enabled) {
+        button.title = provider.name;
+        button.addEventListener('click', () => {
+          window.location.href = `/api/auth/oauth/${provider.id}`;
+        });
+      } else {
+        button.classList.add('is-off');
+        button.setAttribute('aria-disabled', 'true');
+        button.title = t('socialUnavailable', { provider: provider.name });
+      }
+    }
+
+    const note = $('#social-note');
+    if (note && providers.some((provider) => !provider.enabled)) {
+      note.hidden = false;
+      note.textContent = t('socialSetup');
+    }
+  } catch {
+    /* the icons stay visible; a failed lookup must not break sign-in */
+  }
 }
 
 function authTabs(active) {
@@ -586,20 +682,19 @@ function passwordField(id, label, { autocomplete = 'current-password', hint = ''
 
 function loginView() {
   authScreen({
-    title: 'С возвращением',
-    subtitle: 'Войдите, чтобы продолжить работу с продуктами Congix.',
-    tabs: authTabs('login'),
+    title: t('loginTitle'),
+    subtitle: t('loginSub'),
     content: `
       <form class="form" id="login-form" novalidate>
         <div class="field">
-          <label class="field__label" for="login-email">Email</label>
+          <label class="field__label" for="login-email">${t('email')}</label>
           <input class="input" id="login-email" name="email" type="email" autocomplete="email"
                  inputmode="email" placeholder="you@example.com" required />
         </div>
         <div class="field">
           <div class="form__meta">
-            <label class="field__label" for="login-password">Пароль</label>
-            <button class="link" type="button" id="forgot-password">Забыли пароль?</button>
+            <label class="field__label" for="login-password">${t('password')}</label>
+            <button class="link" type="button" id="forgot-password">${t('forgot')}</button>
           </div>
           <div class="input-wrap">
             <input class="input" id="login-password" name="password" type="password"
@@ -608,17 +703,17 @@ function loginView() {
           </div>
         </div>
         <button class="btn btn--primary btn--block" type="submit">
-          Войти ${icon('arrowRight')}
+          ${t('signIn')} ${icon('arrowRight')}
         </button>
       </form>
-      <p class="hint" style="margin-top:16px">
-        Нет аккаунта? <a class="link" href="#/register">Создать за 30 секунд</a>
-      </p>
+      ${socialBlock()}
+      <p class="auth-switch">${t('noAccount')} <a href="#/register">${t('createId')}</a></p>
     `,
   });
 
   const form = $('#login-form');
   passwordToggle($('#login-password'));
+  bindSocial();
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -628,9 +723,9 @@ function loginView() {
     const email = form.email.value.trim();
     const password = form.password.value;
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return fieldError(form, 'email', 'Введите корректный email.');
+      return fieldError(form, 'email', t('errEmail'));
     }
-    if (!password) return fieldError(form, 'password', 'Введите пароль.');
+    if (!password) return fieldError(form, 'password', t('errPasswordRequired'));
 
     const button = form.querySelector('button[type="submit"]');
     await withLoading(button, async () => {
@@ -664,15 +759,15 @@ function emailValue() {
 
 function forgotPasswordDialog(prefill) {
   const modal = openModal(`
-    <h3>Сброс пароля</h3>
-    <p>Пришлём ссылку для смены пароля. Она живёт 30 минут и отзывает все сессии.</p>
+    <h3>${t('resetRequestTitle')}</h3>
+    <p>${t('resetRequestSub')}</p>
     <form class="form" id="reset-request-form" style="margin-top:16px" novalidate>
       <div class="field">
-        <label class="field__label" for="reset-email">Email</label>
+        <label class="field__label" for="reset-email">${t('email')}</label>
         <input class="input" id="reset-email" name="email" type="email" autocomplete="email"
                placeholder="you@example.com" value="${esc(prefill)}" required />
       </div>
-      <button class="btn btn--primary btn--block" type="submit">Отправить ссылку</button>
+      <button class="btn btn--primary btn--block" type="submit">${t('sendLink')}</button>
     </form>
   `);
 
@@ -702,33 +797,30 @@ function forgotPasswordDialog(prefill) {
 
 function registerView() {
   authScreen({
-    title: 'Создайте аккаунт',
-    subtitle: 'Один профиль для всех сервисов Congix.',
-    tabs: authTabs('register'),
+    title: t('registerTitle'),
+    subtitle: t('registerSub'),
     content: `
       <form class="form" id="register-form" novalidate>
         <div class="field">
-          <label class="field__label" for="register-name">Имя</label>
+          <label class="field__label" for="register-name">${t('name')}</label>
           <input class="input" id="register-name" name="name" type="text" autocomplete="name"
-                 maxlength="100" placeholder="Как к вам обращаться" required />
+                 maxlength="100" placeholder="${t('namePlaceholder')}" required />
         </div>
         <div class="field">
-          <label class="field__label" for="register-email">Email</label>
+          <label class="field__label" for="register-email">${t('email')}</label>
           <input class="input" id="register-email" name="email" type="email" autocomplete="email"
                  inputmode="email" placeholder="you@example.com" required />
         </div>
-        ${passwordField('register-password', 'Пароль', {
+        ${passwordField('register-password', t('password'), {
           autocomplete: 'new-password',
-          hint: 'Минимум 8 символов; чем длиннее, тем лучше.',
+          hint: t('passwordHint'),
         })}
         <div class="meter" data-score="0" id="password-meter" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
         <button class="btn btn--primary btn--block" type="submit">
-          Создать аккаунт ${icon('arrowRight')}
+          ${t('createAccount')} ${icon('arrowRight')}
         </button>
       </form>
-      <p class="hint" style="margin-top:16px">
-        Уже есть аккаунт? <a class="link" href="#/login">Войти</a>
-      </p>
+      <p class="auth-switch">${t('haveAccount')} <a href="#/login">${t('signInLink')}</a></p>
     `,
   });
 
@@ -750,13 +842,13 @@ function registerView() {
     const value = password.value;
     const name = form.name.value.trim();
 
-    if (!name) return fieldError(form, 'name', 'Введите имя.');
+    if (!name) return fieldError(form, 'name', t('errName'));
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return fieldError(form, 'email', 'Введите корректный email.');
+      return fieldError(form, 'email', t('errEmail'));
     }
-    if (value.length < 8) return fieldError(form, 'password', 'Пароль должен быть не короче 8 символов.');
+    if (value.length < 8) return fieldError(form, 'password', t('errPasswordShort'));
     if (new TextEncoder().encode(value).length > 72) {
-      return fieldError(form, 'password', 'Пароль слишком длинный (максимум 72 байта).');
+      return fieldError(form, 'password', t('errPasswordLong'));
     }
 
     const button = form.querySelector('button[type="submit"]');
@@ -786,28 +878,26 @@ function twoFactorView() {
   }
 
   authScreen({
-    title: 'Подтвердите вход',
-    subtitle: 'Аккаунт защищён двухфакторной аутентификацией.',
+    title: t('twoFaTitle'),
+    subtitle: t('twoFaSub'),
     content: `
       <div class="challenge">
         <span class="challenge__icon">${icon('shield')}</span>
-        <p class="muted" style="font-size:13px">
-          Введите 6-значный код из приложения-аутентификатора.
-        </p>
+        <p class="muted" style="font-size:13px">${t('twoFaSub')}</p>
       </div>
       <form class="form" id="two-factor-form" novalidate>
         <div class="field">
-          <label class="field__label sr-only" for="two-factor-code">Код подтверждения</label>
+          <label class="field__label sr-only" for="two-factor-code">${t('codeLabel')}</label>
           <input class="input code-input" id="two-factor-code" name="code" type="text"
                  inputmode="numeric" autocomplete="one-time-code" maxlength="6"
                  placeholder="000000" required autofocus />
           <div class="form__meta">
-            <span class="faint">Код обновляется каждые 30 секунд</span>
-            <button class="link" type="button" id="use-recovery">Резервный код</button>
+            <span class="faint">${t('codeHint')}</span>
+            <button class="link" type="button" id="use-recovery">${t('useRecovery')}</button>
           </div>
         </div>
-        <button class="btn btn--primary btn--block" type="submit">Подтвердить</button>
-        <a class="btn btn--ghost btn--block" href="#/login" id="cancel-two-factor">Войти другим аккаунтом</a>
+        <button class="btn btn--primary btn--block" type="submit">${t('confirm')}</button>
+        <a class="btn btn--ghost btn--block" href="#/login" id="cancel-two-factor">${t('otherAccount')}</a>
       </form>
     `,
   });
@@ -823,7 +913,7 @@ function twoFactorView() {
     codeInput.maxLength = recoveryMode ? 32 : 6;
     codeInput.inputMode = recoveryMode ? 'text' : 'numeric';
     codeInput.placeholder = recoveryMode ? 'XXXX-XXXX' : '000000';
-    $('#use-recovery').textContent = recoveryMode ? 'Код из приложения' : 'Резервный код';
+    $('#use-recovery').textContent = recoveryMode ? t('useApp') : t('useRecovery');
     codeInput.focus();
   });
 
@@ -835,7 +925,7 @@ function twoFactorView() {
     event.preventDefault();
     clearFieldErrors(form);
     const code = codeInput.value.trim();
-    if (!code) return fieldError(form, 'code', 'Введите код.');
+    if (!code) return fieldError(form, 'code', t('errCode'));
 
     const button = form.querySelector('button[type="submit"]');
     await withLoading(button, async () => {
@@ -2079,74 +2169,59 @@ function clientResult(created, name) {
    -------------------------------------------------------------------------- */
 
 function tokenPage({ title, subtitle, content }) {
-  document.body.dataset.screen = 'auth';
-  app.innerHTML = `
-    <div class="screen-auth">
-      ${BRAND_PANEL}
-      <section class="auth-col">
-        <div class="auth-card">
-          <div class="auth-card__mobile-logo">${logoMark()}</div>
-          <div class="auth-card__head">
-            <h1 class="auth-card__title">${title}</h1>
-            ${subtitle ? `<p class="auth-card__sub">${subtitle}</p>` : ''}
-          </div>
-          ${content}
-        </div>
-      </section>
-    </div>
-  `;
+  authScreen({ title, subtitle, content });
 }
 
 async function emailVerificationPage(token) {
   tokenPage({
-    title: 'Подтверждение почты',
-    subtitle: 'Проверяем ссылку из письма…',
+    title: t('verifyTitle'),
+    subtitle: t('verifyChecking'),
     content: '<div class="result"><span class="boot__mark"></span></div>',
   });
 
   if (!token) {
-    renderTokenFailure('Подтверждение почты', 'В ссылке нет токена. Откройте письмо ещё раз.');
+    renderTokenFailure(t('verifyTitle'), t('tokenMissing'));
     return;
   }
 
   try {
     await api('/api/auth/verify-email/confirm', { method: 'POST', auth: false, body: { token } });
     tokenPage({
-      title: 'Подтверждение почты',
-      subtitle: 'Всё готово.',
+      title: t('verifyTitle'),
+      subtitle: t('verifiedTitle'),
       content: `
         <div class="result">
           <span class="result__icon result__icon--ok">${icon('check')}</span>
-          <h2>Почта подтверждена</h2>
-          <p>Адрес привязан к аккаунту. Теперь на него можно получать ссылки восстановления.</p>
-          <a class="btn btn--primary" href="#/overview" style="margin-top:12px">Перейти в аккаунт</a>
+          <h2>${t('verifiedTitle')}</h2>
+          <p>${t('verifiedText')}</p>
+          <a class="btn btn--primary" href="#/overview" style="margin-top:12px">${t('goAccount')}</a>
         </div>
       `,
     });
     if (state.access) hydrateUser();
   } catch (error) {
-    renderTokenFailure('Подтверждение почты', error.message);
+    renderTokenFailure(t('verifyTitle'), error.message);
   }
 }
 
 async function passwordResetPage(token) {
   if (!token) {
-    renderTokenFailure('Сброс пароля', 'В ссылке нет токена. Запросите новое письмо.');
+    renderTokenFailure(t('resetRequestTitle'), t('tokenMissing'));
     return;
   }
 
   tokenPage({
-    title: 'Новый пароль',
-    subtitle: 'Придумайте пароль, который вы ещё не использовали.',
+    title: t('newPasswordTitle'),
+    subtitle: t('newPasswordSub'),
     content: `
       <form class="form" id="password-reset-form" novalidate>
-        ${passwordField('new-password', 'Новый пароль', { autocomplete: 'new-password', hint: 'Минимум 8 символов.' })}
+        ${passwordField('new-password', t('newPassword'), { autocomplete: 'new-password', hint: t('passwordHint') })}
         <div class="field">
-          <label class="field__label" for="confirm-password">Повторите пароль</label>
+          <label class="field__label" for="confirm-password">${t('repeatPassword')}</label>
           <input class="input" id="confirm-password" name="confirmPassword" type="password"
                  autocomplete="new-password" placeholder="••••••••••" required />
         </div>
-        <button class="btn btn--primary btn--block" type="submit">Сохранить пароль</button>
+        <button class="btn btn--primary btn--block" type="submit">${t('savePassword')}</button>
       </form>
     `,
   });
@@ -2160,8 +2235,8 @@ async function passwordResetPage(token) {
     const password = form.password.value;
     const confirm = form.confirmPassword.value;
 
-    if (password.length < 8) return fieldError(form, 'password', 'Пароль должен быть не короче 8 символов.');
-    if (password !== confirm) return fieldError(form, 'confirmPassword', 'Пароли не совпадают.');
+    if (password.length < 8) return fieldError(form, 'password', t('errPasswordShort'));
+    if (password !== confirm) return fieldError(form, 'confirmPassword', t('errMismatch'));
 
     const button = form.querySelector('button[type="submit"]');
     await withLoading(button, async () => {
@@ -2173,14 +2248,14 @@ async function passwordResetPage(token) {
         });
         clearSession();
         tokenPage({
-          title: 'Пароль обновлён',
-          subtitle: 'Все сессии завершены.',
+          title: t('resetDoneTitle'),
+          subtitle: t('resetDoneText'),
           content: `
             <div class="result">
               <span class="result__icon result__icon--ok">${icon('check')}</span>
-              <h2>Готово</h2>
-              <p>Войдите с новым паролем. Старые сессии на всех устройствах уже завершены.</p>
-              <a class="btn btn--primary" href="#/login" style="margin-top:12px">Войти</a>
+              <h2>${t('resetDoneTitle')}</h2>
+              <p>${t('resetDoneText')}</p>
+              <a class="btn btn--primary" href="#/login" style="margin-top:12px">${t('signInLink')}</a>
             </div>
           `,
         });
@@ -2194,16 +2269,96 @@ async function passwordResetPage(token) {
 function renderTokenFailure(title, message) {
   tokenPage({
     title,
-    subtitle: 'Ссылка не сработала.',
+    subtitle: t('linkFailed'),
     content: `
       <div class="result">
         <span class="result__icon result__icon--bad">${icon('x')}</span>
         <h2>${esc(title)}</h2>
         <p>${esc(message)}</p>
-        <a class="btn btn--primary" href="#/login" style="margin-top:12px">Вернуться ко входу</a>
+        <a class="btn btn--primary" href="#/login" style="margin-top:12px">${t('backToLogin')}</a>
       </div>
     `,
   });
+}
+
+/* --------------------------------------------------------------------------
+   Information pages
+   -------------------------------------------------------------------------- */
+
+const INFO_TITLES = {
+  help: 'helpTitle',
+  support: 'supportTitle',
+  privacy: 'privacyTitle',
+  terms: 'termsTitle',
+};
+
+const INFO_INTROS = {
+  help: 'helpIntro',
+  support: 'supportIntro',
+  privacy: 'privacyIntro',
+  terms: 'termsIntro',
+};
+
+function infoView(kind) {
+  const sections = infoSections(kind);
+  document.body.dataset.screen = 'auth';
+  app.innerHTML = `
+    <div class="auth-bg" aria-hidden="true"><img src="/app/bg.jpg" alt="" /></div>
+    <main class="auth-page auth-page--doc">
+      <article class="doc-card">
+        <a class="doc-back" href="#/login">${icon('arrowLeft')} ${t('back')}</a>
+        <h1>${t(INFO_TITLES[kind])}</h1>
+        <p class="doc-intro">${t(INFO_INTROS[kind])}</p>
+        ${sections
+          .map((section) => `<section><h2>${esc(section.h)}</h2><p>${esc(section.p)}</p></section>`)
+          .join('')}
+        ${
+          kind === 'support'
+            ? `<p class="doc-contact">${t('supportEmail')}: <a href="mailto:support@congix.uz">support@congix.uz</a></p>`
+            : ''
+        }
+      </article>
+      ${authFooter()}
+    </main>
+  `;
+  bindLangSwitcher(app, () => infoView(kind));
+}
+
+const SOCIAL_ERRORS = {
+  provider: 'socialProvider',
+  expired: 'socialExpired',
+  no_email: 'socialNoEmail',
+  email_unverified: 'socialUnverified',
+  blocked: 'socialBlocked',
+};
+
+async function handleSocialReturn() {
+  const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '');
+  const code = params.get('code');
+  const error = params.get('error');
+  // Drop the code from the address bar before doing anything else.
+  window.history.replaceState(null, '', '/app#/login');
+
+  if (code) {
+    try {
+      const data = await api('/api/auth/oauth/exchange', {
+        method: 'POST',
+        auth: false,
+        body: { code },
+      });
+      setSession(data);
+      await hydrateUser();
+      toast(t('loginSub'));
+      window.location.hash = '#/overview';
+      return;
+    } catch {
+      toast(t('socialError'), 'error');
+    }
+  } else if (error) {
+    toast(t(SOCIAL_ERRORS[error] ?? 'socialError'), 'error');
+  }
+
+  renderRoute();
 }
 
 /* --------------------------------------------------------------------------
@@ -2285,9 +2440,21 @@ const ROUTES = {
   '/sessions': sessionsView,
   '/admin': adminView,
   '/clients': clientsView,
+  '/help': () => infoView('help'),
+  '/support': () => infoView('support'),
+  '/privacy': () => infoView('privacy'),
+  '/terms': () => infoView('terms'),
 };
 
-const PUBLIC_ROUTES = new Set(['/login', '/register', '/2fa']);
+const PUBLIC_ROUTES = new Set([
+  '/login',
+  '/register',
+  '/2fa',
+  '/help',
+  '/support',
+  '/privacy',
+  '/terms',
+]);
 
 function currentRoute() {
   const raw = window.location.hash.replace(/^#/, '');
@@ -2322,6 +2489,13 @@ function renderRoute() {
 async function boot() {
   const path = window.location.pathname.replace(/\/+$/, '');
   window.addEventListener('hashchange', renderRoute);
+
+  // Social providers redirect back with "#/social?code=…"; exchange it before
+  // the router sees an unknown route.
+  if (window.location.hash.startsWith('#/social')) {
+    await handleSocialReturn();
+    return;
+  }
 
   if (path === '/verify-email') {
     await emailVerificationPage(new URLSearchParams(window.location.search).get('token'));

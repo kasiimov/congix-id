@@ -101,6 +101,27 @@ const corsOrigins = (readEnv('CORS_ORIGINS') ?? '')
 
 const metricsToken = readEnv('METRICS_TOKEN') ?? null;
 
+// Social sign-in is opt-in: a provider appears in the UI only when both its
+// client id and secret are configured.
+const social = {
+  google: {
+    clientId: readEnv('GOOGLE_CLIENT_ID') ?? null,
+    clientSecret: readEnv('GOOGLE_CLIENT_SECRET') ?? null,
+  },
+  github: {
+    clientId: readEnv('GITHUB_CLIENT_ID') ?? null,
+    clientSecret: readEnv('GITHUB_CLIENT_SECRET') ?? null,
+  },
+  gitlab: {
+    clientId: readEnv('GITLAB_CLIENT_ID') ?? null,
+    clientSecret: readEnv('GITLAB_CLIENT_SECRET') ?? null,
+  },
+  yandex: {
+    clientId: readEnv('YANDEX_CLIENT_ID') ?? null,
+    clientSecret: readEnv('YANDEX_CLIENT_SECRET') ?? null,
+  },
+} as const;
+
 // Express only trusts X-Forwarded-For when this is set; without it the rate
 // limiter would see the proxy address as every client's IP.
 function parseTrustProxy(value: string | undefined): boolean | number | string | null {
@@ -147,4 +168,5 @@ export const config = {
     allowAll: !isProduction && corsOrigins.length === 0,
   },
   metricsToken,
+  social,
 } as const;
