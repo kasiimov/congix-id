@@ -2,13 +2,18 @@ import { Request, Response } from 'express';
 import { config } from '../config';
 import { createSession, findRefreshSession, rotateSession } from '../sessions';
 import { sessionContext } from '../requestContext';
-import { signAccessToken, signClientToken } from '../tokens';
+import { readConsentTicket, signAccessToken } from '../tokens';
 import { findPublicUser, isUserBlocked, PublicUser } from '../users';
 import { signIdToken } from '../oidc';
+import { renderConsentError, renderConsentPage } from '../consent';
 import {
   consumeCode,
+  consumeConsentTicket,
+  createConsentTicket,
   findClient,
+  findConsentTicket,
   findGrant,
+  issueClientToken,
   issueCode,
   matchesHash,
   saveGrant,
@@ -29,6 +34,37 @@ function authorizationParam(req: Request, name: string): string | null {
     }
   }
   return readParam(req.query[name]);
+}
+
+function wantsHtml(req: Request): boolean {
+  return (req.header('accept') ?? '').includes('text/html');
+}
+
+const CONSENT_HEADERS = {
+  'Cache-Control': 'no-store',
+  // The page is fully self-contained: no scripts, forms only to this origin.
+  'Content-Security-Policy':
+    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'",
+};
+
+function sendConsentPage(res: Response, status: number, html: string): void {
+  res.status(status).type('text/html; charset=utf-8').set(CONSENT_HEADERS).send(html);
+}
+
+function redirectTo(
+  res: Response,
+  redirectUri: string,
+  params: Record<string, string>,
+  state: string | null,
+): void {
+  const url = new URL(redirectUri);
+  for (const [key, value] of Object.entries(params)) {
+    url.searchParams.set(key, value);
+  }
+  if (state) {
+    url.searchParams.set('state', state);
+  }
+  res.redirect(302, url.toString());
 }
 
 function oauthError(res: Response, status: number, error: string, description?: string): void {
@@ -153,12 +189,28 @@ export async function authorize(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    // A frontend renders its own consent screen and repeats the request with
-    // decision=allow or decision=deny.
+    const ticket = await createConsentTicket({
+      userId: req.user.userId,
+      clientId: client.clientId,
+      redirectUri,
+      scopes: requested,
+      codeChallenge,
+      state,
+    });
+    const consentUrl = `${config.appUrl}/oauth/consent?ticket=${encodeURIComponent(ticket)}`;
+
+    // A browser is sent to the HTML page, which approves the same ticket. An API
+    // frontend gets the URL and may draw its own screen with decision=allow|deny.
+    if (wantsHtml(req)) {
+      res.redirect(302, consentUrl);
+      return;
+    }
+
     res.status(200).json({
       consent_required: true,
       client: { client_id: client.clientId, name: client.name },
       scopes: requested,
+      consent_url: consentUrl,
     });
     return;
   }
@@ -264,7 +316,7 @@ export async function token(req: Request, res: Response): Promise<void> {
 
     // No refresh token: a machine can simply ask again with its secret.
     res.json({
-      access_token: signClientToken(client.clientId, requested),
+      access_token: await issueClientToken(client.clientId, requested),
       token_type: 'Bearer',
       expires_in: config.accessTokenTtlSeconds,
       scope: requested.join(' '),
@@ -320,6 +372,87 @@ export async function token(req: Request, res: Response): Promise<void> {
   }
 
   oauthError(res, 400, 'unsupported_grant_type');
+}
+
+export async function consentPage(req: Request, res: Response): Promise<void> {
+  const ticket = readParam(req.query.ticket);
+  if (!ticket) {
+    sendConsentPage(res, 400, renderConsentError('В ссылке нет тикета согласия.'));
+    return;
+  }
+
+  const jti = readConsentTicket(ticket);
+  if (!jti) {
+    sendConsentPage(res, 400, renderConsentError('Ссылка недействительна или устарела.'));
+    return;
+  }
+
+  const stored = await findConsentTicket(jti);
+  if (!stored) {
+    sendConsentPage(res, 400, renderConsentError('Этот запрос уже обработан. Начните вход заново.'));
+    return;
+  }
+
+  const client = await findClient(stored.clientId);
+  if (!client) {
+    sendConsentPage(res, 400, renderConsentError('Приложение больше не зарегистрировано.'));
+    return;
+  }
+
+  const user = await findPublicUser(stored.userId);
+  sendConsentPage(
+    res,
+    200,
+    renderConsentPage({
+      clientName: client.name,
+      scopes: stored.scopes,
+      ticket,
+      userEmail: user?.email ?? '',
+    }),
+  );
+}
+
+export async function consentDecision(req: Request, res: Response): Promise<void> {
+  const body: Record<string, unknown> = req.body ?? {};
+  const ticket = readParam(body.ticket);
+  const decision = readParam(body.decision);
+
+  if (!ticket || (decision !== 'allow' && decision !== 'deny')) {
+    sendConsentPage(res, 400, renderConsentError('Некорректный запрос согласия.'));
+    return;
+  }
+
+  const jti = readConsentTicket(ticket);
+  if (!jti) {
+    sendConsentPage(res, 400, renderConsentError('Ссылка недействительна или устарела.'));
+    return;
+  }
+
+  const stored = await consumeConsentTicket(jti);
+  if (!stored) {
+    sendConsentPage(res, 400, renderConsentError('Этот запрос уже обработан.'));
+    return;
+  }
+
+  if (decision === 'deny') {
+    redirectTo(
+      res,
+      stored.redirectUri,
+      { error: 'access_denied', error_description: 'The user denied the request.' },
+      stored.state,
+    );
+    return;
+  }
+
+  await saveGrant(stored.userId, stored.clientId, stored.scopes);
+  const code = await issueCode({
+    clientId: stored.clientId,
+    userId: stored.userId,
+    redirectUri: stored.redirectUri,
+    codeChallenge: stored.codeChallenge,
+    scopes: stored.scopes,
+  });
+  redirectTo(res, stored.redirectUri, { code }, stored.state);
 }
 
 export async function userinfo(req: Request, res: Response): Promise<void> {

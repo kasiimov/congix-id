@@ -130,6 +130,34 @@ CREATE TABLE IF NOT EXISTS oauth_codes (
 
 CREATE INDEX IF NOT EXISTS oauth_codes_client_idx ON oauth_codes ("clientId");
 
+-- Machine tokens issued through client_credentials. Stored so an admin can
+-- revoke them before they expire; a token without a live row is rejected.
+CREATE TABLE IF NOT EXISTS client_tokens (
+  jti uuid PRIMARY KEY,
+  "clientId" text NOT NULL REFERENCES oauth_clients ("clientId") ON DELETE CASCADE,
+  scopes text[] NOT NULL,
+  "expiresAt" timestamptz NOT NULL,
+  "revokedAt" timestamptz,
+  "createdAt" timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS client_tokens_client_idx ON client_tokens ("clientId");
+
+-- Short-lived consent tickets: the consent page is opened without a cookie
+-- session, so the ticket in the URL is the capability to approve once.
+CREATE TABLE IF NOT EXISTS consent_tickets (
+  jti uuid PRIMARY KEY,
+  "userId" uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  "clientId" text NOT NULL REFERENCES oauth_clients ("clientId") ON DELETE CASCADE,
+  "redirectUri" text NOT NULL,
+  "codeChallenge" text NOT NULL,
+  state text,
+  scopes text[] NOT NULL,
+  "expiresAt" timestamptz NOT NULL,
+  "usedAt" timestamptz,
+  "createdAt" timestamptz NOT NULL DEFAULT now()
+);
+
 -- Consent a user gave to a client: once granted, the same scopes skip the
 -- consent response on later authorizations.
 CREATE TABLE IF NOT EXISTS oauth_grants (

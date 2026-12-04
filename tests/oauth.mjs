@@ -3,16 +3,17 @@ import pg from 'pg';
 const BASE = process.env.BASE_URL ?? 'http://127.0.0.1:4111';
 let pass = 0; const failures = [];
 function check(name, ok, info) { if (ok) { pass += 1; console.log('ok   ' + name); } else { failures.push(name); console.log('FAIL ' + name + (info === undefined ? '' : ' -> ' + JSON.stringify(info))); } }
-async function call(method, path, { token, body, form } = {}) {
+async function call(method, path, { token, body, form, accept } = {}) {
   const headers = {};
   if (token) headers.authorization = 'Bearer ' + token;
+  if (accept) headers.accept = accept;
   let payload;
   if (form) { headers['content-type'] = 'application/x-www-form-urlencoded'; payload = new URLSearchParams(form).toString(); }
   else if (body !== undefined) { headers['content-type'] = 'application/json'; payload = JSON.stringify(body); }
   const res = await fetch(BASE + path, { method, headers, body: payload, redirect: 'manual' });
   const text = await res.text();
   let data = null; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-  return { status: res.status, data, location: res.headers.get('location') };
+  return { status: res.status, data, location: res.headers.get('location'), headers: res.headers };
 }
 const b64urlJson = (part) => JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
 const password = 'supersecret1';
@@ -133,7 +134,30 @@ const refreshed = await call('POST', '/oauth/token', { form: { grant_type: 'refr
 check('refresh_token grant 200', refreshed.status === 200 && typeof refreshed.data?.access_token === 'string', refreshed.data);
 check('refresh rotates', refreshed.data?.refresh_token !== exchanged.data.refresh_token);
 const clientB = await call('POST', '/api/admin/oauth/clients', { token: userToken, body: { name: 'Other app', redirectUris: ['https://other.example/cb'], isPublic: true } });
-const promptNone = await call('GET', authUrl({ client_id: clientB.data.clientId, redirect_uri: 'https://other.example/cb', response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', prompt: 'none' }), { token: userToken });
+
+// Browser flow: a redirect to the HTML consent page opened with a one-use ticket.
+const htmlAuth = await call('GET', authUrl({ client_id: clientB.data.clientId, redirect_uri: 'https://other.example/cb', response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', state: 'html-state' }), { token: userToken, accept: 'text/html' });
+check('browser is redirected to the consent page', htmlAuth.status === 302 && String(htmlAuth.location).includes('/oauth/consent?ticket='), htmlAuth.location);
+const consentUrl = new URL(htmlAuth.location);
+const page = await call('GET', consentUrl.pathname + consentUrl.search);
+check('consent page renders html', page.status === 200 && typeof page.data === 'string' && page.data.includes('Other app'), page.status);
+check('consent page lists scopes without scripts', typeof page.data === 'string' && page.data.includes('<code>openid</code>') && !page.data.includes('<script'), page.status);
+const csp = page.headers.get('content-security-policy');
+check('consent page has a strict CSP', (csp ?? '').includes("default-src 'none'"), csp);
+check('invalid consent ticket rejected', (await call('GET', '/oauth/consent?ticket=garbage')).status === 400);
+
+const denyTicket = consentUrl.searchParams.get('ticket');
+const deniedHtml = await call('POST', '/oauth/consent', { form: { ticket: denyTicket, decision: 'deny' } });
+check('consent page deny redirects access_denied', deniedHtml.status === 302 && new URL(deniedHtml.location).searchParams.get('error') === 'access_denied', deniedHtml.location);
+
+const htmlAuth2 = await call('GET', authUrl({ client_id: clientB.data.clientId, redirect_uri: 'https://other.example/cb', response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', state: 'html-state' }), { token: userToken, accept: 'text/html' });
+const allowTicket = new URL(htmlAuth2.location).searchParams.get('ticket');
+const approved = await call('POST', '/oauth/consent', { form: { ticket: allowTicket, decision: 'allow' } });
+const approvedUrl = approved.location ? new URL(approved.location) : null;
+check('consent page allow redirects with code', approved.status === 302 && !!approvedUrl?.searchParams.get('code') && approvedUrl?.searchParams.get('state') === 'html-state', approved.location);
+check('consent ticket is single use', (await call('POST', '/oauth/consent', { form: { ticket: allowTicket, decision: 'allow' } })).status === 400);
+const silentClient = await call('POST', '/api/admin/oauth/clients', { token: userToken, body: { name: 'Silent app', redirectUris: ['https://silent.example/cb'], isPublic: true } });
+const promptNone = await call('GET', authUrl({ client_id: silentClient.data.clientId, redirect_uri: 'https://silent.example/cb', response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', prompt: 'none' }), { token: userToken });
 check('prompt=none without consent redirects consent_required', promptNone.status === 302 && new URL(promptNone.location).searchParams.get('error') === 'consent_required', promptNone.location);
 check('refresh token bound to its client', (await call('POST', '/oauth/token', { form: { grant_type: 'refresh_token', client_id: clientB.data.clientId, refresh_token: refreshed.data.refresh_token } })).data?.error === 'invalid_grant');
 check('confidential refresh needs secret', (await call('POST', '/oauth/token', { form: { grant_type: 'refresh_token', client_id: confClient.data.clientId, refresh_token: withSecret.data.refresh_token } })).status === 401);
@@ -152,6 +176,15 @@ check('client_credentials scope outside client', (await call('POST', '/oauth/tok
 const machineInfo = await call('GET', '/oauth/userinfo', { token: machine.data.access_token });
 check('userinfo for a client token', machineInfo.status === 200 && machineInfo.data?.sub === confClient.data.clientId && machineInfo.data?.client_id === confClient.data.clientId, machineInfo.data);
 check('client token rejected on user API', (await call('GET', '/api/auth/me', { token: machine.data.access_token })).status === 401);
+
+// Machine tokens are stored, so an admin can revoke one before it expires.
+const revokePath = `/api/admin/oauth/clients/${confClient.data.clientId}/revoke-tokens`;
+check('student cannot revoke client tokens', (await call('POST', revokePath, { token: studentReg.data.token })).status === 403);
+const revoked = await call('POST', revokePath, { token: userToken });
+check('revoke client tokens 200', revoked.status === 200 && revoked.data?.revoked >= 1, revoked.data);
+check('revoked machine token rejected', (await call('GET', '/oauth/userinfo', { token: machine.data.access_token })).status === 401);
+const reissued = await call('POST', '/oauth/token', { form: { grant_type: 'client_credentials', client_id: confClient.data.clientId, client_secret: confClient.data.clientSecret } });
+check('new machine token after revoke works', reissued.status === 200 && (await call('GET', '/oauth/userinfo', { token: reissued.data.access_token })).status === 200);
 
 console.log(`\n${pass} passed, ${failures.length} failed`);
 if (failures.length > 0) { console.log('failed: ' + failures.join(' | ')); process.exitCode = 1; }

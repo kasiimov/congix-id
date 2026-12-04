@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { generateKeyPairSync } from 'node:crypto';
 import { openSync, existsSync, mkdtempSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -9,6 +10,8 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const API_PORT = Number(process.env.E2E_API_PORT ?? 4111);
 const RATE_PORT = Number(process.env.E2E_RATE_PORT ?? 4112);
 const SMTP_PORT = Number(process.env.E2E_SMTP_PORT ?? 2525);
+const PROD_PORT = Number(process.env.E2E_PROD_PORT ?? 4113);
+const PROD_METRICS_TOKEN = 'prod-metrics-token';
 
 if (!process.env.DATABASE_URL) {
   console.error('DATABASE_URL is required; point it at a disposable database.');
@@ -24,6 +27,7 @@ const mailLog = path.join(workdir, 'mail.log');
 const apiLog = path.join(workdir, 'api.log');
 const rateLog = path.join(workdir, 'rate.log');
 const smtpLog = path.join(workdir, 'smtp.log');
+const prodLog = path.join(workdir, 'prod.log');
 
 const children = [];
 
@@ -107,6 +111,13 @@ const apiEnv = {
   NODE_ENV: 'test',
 };
 
+// Production mode rejects every insecure default, so the suite runs a real
+// production-configured instance next to the development ones.
+const oidcKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({
+  type: 'pkcs8',
+  format: 'pem',
+});
+
 const suites = [
   ['sessions.mjs', 'sessions and refresh tokens'],
   ['rate-limits.mjs', 'rate limiting'],
@@ -115,6 +126,11 @@ const suites = [
   ['admin.mjs', 'roles, admin API and audit'],
   ['oauth.mjs', 'OAuth 2.0 / OIDC'],
   ['ops.mjs', 'headers, metrics, cleanup'],
+  [
+    'production.mjs',
+    'production config and mode',
+    { PROD_BASE_URL: `http://127.0.0.1:${PROD_PORT}`, PROD_METRICS_TOKEN },
+  ],
 ];
 
 let failed = 0;
@@ -138,9 +154,22 @@ try {
   await waitForHttp(`${sharedEnv.RATE_LIMIT_BASE_URL}/health`);
   console.log(`rate-limit API listening on ${RATE_PORT}`);
 
-  for (const [file, title] of suites) {
+  start('dist/index.js', {
+    ...apiEnv,
+    NODE_ENV: 'production',
+    PORT: String(PROD_PORT),
+    APP_URL: 'https://id.example.com',
+    OIDC_ISSUER: 'https://id.example.com',
+    OIDC_PRIVATE_KEY: oidcKey,
+    CORS_ORIGINS: '',
+    METRICS_TOKEN: PROD_METRICS_TOKEN,
+  }, prodLog);
+  await waitForHttp(`http://127.0.0.1:${PROD_PORT}/health`);
+  console.log(`production API listening on ${PROD_PORT}`);
+
+  for (const [file, title, extraEnv] of suites) {
     console.log(`\n=== ${title} (tests/${file}) ===`);
-    const code = await runSuite(file, sharedEnv);
+    const code = await runSuite(file, { ...sharedEnv, ...(extraEnv ?? {}) });
     if (code !== 0) {
       failed += 1;
       console.error(`suite failed: tests/${file} (exit ${code})`);

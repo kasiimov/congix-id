@@ -1,5 +1,7 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import pool from './db';
+import { config } from './config';
+import { signClientToken, signConsentTicket } from './tokens';
 
 const CODE_BYTES = 32;
 const CODE_TTL_MS = 5 * 60 * 1000;
@@ -86,6 +88,96 @@ export interface ConsumedCode {
   redirectUri: string;
   codeChallenge: string;
   scopes: string[];
+}
+
+const CONSENT_TICKET_TTL_MS = 5 * 60 * 1000;
+
+export interface ConsentTicketInput {
+  userId: string;
+  clientId: string;
+  redirectUri: string;
+  scopes: string[];
+  codeChallenge: string;
+  state: string | null;
+}
+
+export interface StoredConsentTicket extends ConsentTicketInput {
+  jti: string;
+}
+
+export async function createConsentTicket(input: ConsentTicketInput): Promise<string> {
+  const jti = randomUUID();
+  const expiresAt = new Date(Date.now() + CONSENT_TICKET_TTL_MS);
+
+  await pool.query(
+    `INSERT INTO consent_tickets (jti, "userId", "clientId", "redirectUri", "codeChallenge", state, scopes, "expiresAt")
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [
+      jti,
+      input.userId,
+      input.clientId,
+      input.redirectUri,
+      input.codeChallenge,
+      input.state,
+      input.scopes,
+      expiresAt,
+    ],
+  );
+
+  return signConsentTicket(jti);
+}
+
+/** Reads a consent ticket without spending it, so the page can be rendered. */
+export async function findConsentTicket(jti: string): Promise<StoredConsentTicket | null> {
+  const result = await pool.query<StoredConsentTicket>(
+    `SELECT jti, "userId", "clientId", "redirectUri", "codeChallenge", state, scopes
+       FROM consent_tickets
+      WHERE jti = $1 AND "usedAt" IS NULL AND "expiresAt" > now()`,
+    [jti],
+  );
+  return result.rows[0] ?? null;
+}
+
+/** Single use: the second decision with the same ticket is rejected. */
+export async function consumeConsentTicket(jti: string): Promise<StoredConsentTicket | null> {
+  const result = await pool.query<StoredConsentTicket>(
+    `UPDATE consent_tickets SET "usedAt" = now()
+      WHERE jti = $1 AND "usedAt" IS NULL AND "expiresAt" > now()
+      RETURNING jti, "userId", "clientId", "redirectUri", "codeChallenge", state, scopes`,
+    [jti],
+  );
+  return result.rows[0] ?? null;
+}
+
+export async function issueClientToken(clientId: string, scopes: string[]): Promise<string> {
+  const jti = randomUUID();
+  const expiresAt = new Date(Date.now() + config.accessTokenTtlSeconds * 1000);
+
+  await pool.query(
+    'INSERT INTO client_tokens (jti, "clientId", scopes, "expiresAt") VALUES ($1, $2, $3, $4)',
+    [jti, clientId, scopes, expiresAt],
+  );
+
+  return signClientToken(clientId, scopes, jti);
+}
+
+export async function isClientTokenActive(jti: string, clientId: string): Promise<boolean> {
+  const result = await pool.query(
+    `SELECT 1 FROM client_tokens
+      WHERE jti = $1 AND "clientId" = $2 AND "revokedAt" IS NULL AND "expiresAt" > now()`,
+    [jti, clientId],
+  );
+  return result.rowCount === 1;
+}
+
+/** Revokes every live machine token of a client; returns how many were revoked. */
+export async function revokeClientTokens(clientId: string): Promise<number> {
+  const result = await pool.query(
+    `UPDATE client_tokens SET "revokedAt" = now()
+      WHERE "clientId" = $1 AND "revokedAt" IS NULL AND "expiresAt" > now()`,
+    [clientId],
+  );
+  return result.rowCount ?? 0;
 }
 
 /** Scopes the user already consented to for this client, if any. */

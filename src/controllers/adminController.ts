@@ -3,7 +3,7 @@ import pool from '../db';
 import { recordAudit } from '../audit';
 import { revokeAllSessions } from '../sessions';
 import { parseOAuthClientInput, parsePagination, parseRoleInput, parseUuid } from '../validation';
-import { createOAuthClient } from '../oauth';
+import { createOAuthClient, findClient, revokeClientTokens } from '../oauth';
 
 const ADMIN_USER_FIELDS = `id, email, name, role, ("emailVerifiedAt" IS NOT NULL) AS "emailVerified",
   ("totpEnabledAt" IS NOT NULL) AS "twoFactorEnabled", "blockedAt", "createdAt"`;
@@ -139,6 +139,24 @@ export async function registerOAuthClient(req: Request, res: Response): Promise<
     redirectUris: parsed.value.redirectUris,
     scopes: parsed.value.scopes,
   });
+}
+
+export async function revokeOAuthClientTokens(req: Request, res: Response): Promise<void> {
+  const clientId = typeof req.params.clientId === 'string' ? req.params.clientId : '';
+  if (!clientId) {
+    res.status(400).json({ error: 'clientId is required.' });
+    return;
+  }
+
+  const client = await findClient(clientId);
+  if (!client) {
+    res.status(404).json({ error: 'OAuth client not found.' });
+    return;
+  }
+
+  const revoked = await revokeClientTokens(client.clientId);
+  await recordAudit({ actorId: requireActor(req), action: 'oauth_client_tokens_revoked' }, req);
+  res.json({ revoked });
 }
 
 export async function listAuditLog(req: Request, res: Response): Promise<void> {

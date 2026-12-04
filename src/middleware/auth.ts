@@ -3,7 +3,7 @@ import jwt, { JwtPayload } from 'jsonwebtoken';
 import { config } from '../config';
 import { getActiveSession } from '../sessions';
 import { scopesForRole } from '../scopes';
-import { findClient } from '../oauth';
+import { findClient, isClientTokenActive } from '../oauth';
 
 export interface AuthUser {
   userId: string;
@@ -138,6 +138,12 @@ export async function requireUserOrClient(
       res.status(401).json({ error: 'Invalid or expired token.' });
       return;
     }
+    // Stored tokens can be revoked by an admin, so the row must still be live.
+    if (typeof payload.jti !== 'string' || !(await isClientTokenActive(payload.jti, client.clientId))) {
+      res.status(401).json({ error: 'Invalid or expired token.' });
+      return;
+    }
+
     req.oauthClient = {
       clientId: client.clientId,
       scopes: Array.isArray(payload.scopes)

@@ -24,12 +24,36 @@ export function signAccessToken(user: PublicUser, sessionId: string): string {
 /**
  * Machine token for the client_credentials grant: no user and no session, so
  * it is never accepted on user endpoints. Its role is limited to the scopes
- * granted to the client.
+ * granted to the client, and `jti` ties it to a row that can be revoked.
  */
-export function signClientToken(clientId: string, scopes: string[]): string {
-  return jwt.sign({ typ: 'client', clientId, scopes }, config.jwtSecret, {
+export function signClientToken(clientId: string, scopes: string[], jti: string): string {
+  return jwt.sign({ typ: 'client', clientId, scopes, jti }, config.jwtSecret, {
     expiresIn: config.accessTokenTtl as SignOptions['expiresIn'],
   });
+}
+
+/** Capability for the HTML consent page: short-lived and single-use. */
+export function signConsentTicket(jti: string): string {
+  return jwt.sign({ purpose: 'consent', jti }, config.jwtSecret, {
+    expiresIn: TWO_FACTOR_TICKET_TTL,
+  });
+}
+
+export function readConsentTicket(ticket: string): string | null {
+  try {
+    const payload: string | JwtPayload = jwt.verify(ticket, config.jwtSecret);
+    if (
+      typeof payload === 'object' &&
+      payload !== null &&
+      payload.purpose === 'consent' &&
+      typeof payload.jti === 'string'
+    ) {
+      return payload.jti;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export interface TokenResponse {

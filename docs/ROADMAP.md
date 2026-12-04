@@ -11,8 +11,8 @@
 | M3 | Почта | подтверждение email и сброс пароля: одноразовые токены (хеш в БД, TTL, cooldown), общий ответ на неизвестный адрес, сброс пароля отзывает все сессии, отправка через SMTP | готово, E2E 27/27 (доставка проверена SMTP-сервером) |
 | M4 | 2FA | TOTP (RFC 6238) без зависимостей, секрет шифруется в БД, резервные коды хешами, двухшаговый логин через одноразовый короткоживущий ticket | готово, E2E 32/32 |
 | M5 | Роли и скоупы | `scopes` в токене, роли читаются из БД на каждом запросе, `requireScope`, админ-эндпоинты (пользователи, роли, блокировка), аудит | готово, E2E 27/27 |
-| M6 | OAuth 2.0 / OIDC | реестр клиентов, authorization code + PKCE с согласием и запоминанием грантов, `/oauth/token` (+`client_credentials`), `/.well-known/openid-configuration`, JWKS, `userinfo` | готово, E2E 54/54 |
-| M7 | Эксплуатация | allowlist CORS, security headers, структурные логи, метрики, уборка просроченных записей, тесты и CI, документация API | готово, E2E 216/216, CI |
+| M6 | OAuth 2.0 / OIDC | реестр клиентов, authorization code + PKCE, HTML-страница согласия с запоминанием грантов, `/oauth/token` (+`client_credentials` с отзывом), `/.well-known/openid-configuration`, JWKS, `userinfo` | готово, E2E 66/66 |
+| M7 | Эксплуатация | allowlist CORS, security headers, структурные логи, метрики, уборка просроченных записей, тесты и CI, production-режим под тестами, документация API | готово, E2E 241/241, CI |
 
 ## Устройство кода
 
@@ -96,9 +96,9 @@
 - [x] Refresh-токен привязан к клиенту (`sessions."oauthClientId"`): чужой `client_id` получает `invalid_grant` до ротации, confidential-клиент требует секрет и на refresh, секрет сравнивается через `timingSafeEqual`.
 - [x] `GET /.well-known/openid-configuration`, `GET /oauth/jwks.json` (RS256, `OIDC_PRIVATE_KEY` или эфемерный ключ в dev), `GET /oauth/userinfo`.
 - [x] ID-токен RS256 с `iss`/`aud`/`sub`/`email`/`email_verified`/`role`, подпись проверена по JWKS.
-- [x] Согласие: без выданного гранта `/oauth/authorize` отвечает `consent_required` с клиентом и скоупами, `decision=allow|deny` завершает его, `oauth_grants` запоминает скоупы, `prompt=none` даёт `consent_required` редиректом.
-- [x] `client_credentials` для confidential-клиентов: токен без refresh, `sub` = `client_id` в `userinfo`, на пользовательских эндпоинтах отклоняется.
-- [x] E2E: регистрация клиентов, discovery, JWKS, согласие и его запоминание, полный code-flow с PKCE, 401/400 на неверный verifier и redirect, повтор кода, confidential-клиент, userinfo, refresh, client_credentials (54 проверки).
+- [x] Согласие: без выданного гранта `/oauth/authorize` отвечает `consent_required` с клиентом, скоупами и `consent_url`, браузер получает `302` на HTML-страницу `/oauth/consent` (тикет на 5 минут вместо cookie-сессии, строгий CSP, кнопки allow/deny), `decision=allow|deny` завершает его, `oauth_grants` запоминает скоупы, `prompt=none` даёт `consent_required` редиректом.
+- [x] `client_credentials` для confidential-клиентов: токен без refresh, `sub` = `client_id` в `userinfo`, на пользовательских эндпоинтах отклоняется; `client_tokens` хранит jti, поэтому админ отзывает токены через `POST /api/admin/oauth/clients/:clientId/revoke-tokens`.
+- [x] E2E: регистрация клиентов, discovery, JWKS, согласие (JSON, HTML-страница, отказ, повтор тикета), полный code-flow с PKCE, 401/400 на неверный verifier и redirect, повтор кода, confidential-клиент, userinfo, refresh, client_credentials и его отзыв (66 проверок).
 
 ## M7 — чек-лист
 
@@ -108,6 +108,7 @@
 - [x] `/metrics`: счётчики запросов и суммарной длительности по методу/маршруту/статусу в формате Prometheus; опциональный `METRICS_TOKEN`.
 - [x] Уборка просроченных записей: `sessions`, `auth_tokens`, `oauth_codes`, `login_tickets` чистятся при старте и раз в час (`npm run db:cleanup` для ручного запуска).
 - [x] E2E-наборы в репозитории (`tests/*.mjs`, раннер `npm test`) и GitHub Actions: `npm ci`, typecheck, build, `db:init`, полный E2E на сервисном PostgreSQL.
+- [x] Production-режим под тестами: отдельный инстанс с `NODE_ENV=production`, https-issuer, RSA-ключом и SMTP проверяет HSTS, отсутствие CORS для незнакомого origin, `/metrics` с токеном и рабочий вход; конфиг отдельно проверяется на отказ без `JWT_SECRET`/`SMTP_HOST`/`OIDC_PRIVATE_KEY` и с http-issuer.
 - [x] Документация API: `docs/API.md` с эндпоинтами, кодами ошибок, OAuth-флоу и переменными окружения.
 
-Итог: 7 наборов, 216 проверок — 39 + 15 + 27 + 32 + 27 + 54 + 22.
+Итог: 8 наборов, 241 проверка — 39 + 15 + 27 + 32 + 27 + 66 + 22 + 13.

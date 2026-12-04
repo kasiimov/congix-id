@@ -88,6 +88,7 @@ TOTP (RFC 6238), 6 цифр, шаг 30 секунд, окно ±1 шаг.
 | `POST /api/admin/users/:id/block` / `unblock` | `admin:users` |
 | `GET /api/admin/audit?limit&offset` | `audit:read` |
 | `POST /api/admin/oauth/clients` (`name`, `redirectUris[]`, `scopes[]?`, `isPublic?`) | `admin:clients` |
+| `POST /api/admin/oauth/clients/:clientId/revoke-tokens` | `admin:clients` |
 
 Нельзя менять роль и блокировать самого себя. Блокировка отзывает все сессии и закрывает вход (`403`); разблокировка возвращает доступ. Аудит (`audit_log`) хранит входы, смену роли, блокировки, 2FA, сброс пароля и регистрацию OAuth-клиентов.
 
@@ -99,7 +100,8 @@ TOTP (RFC 6238), 6 цифр, шаг 30 секунд, окно ±1 шаг.
 | `GET /oauth/jwks.json` | Публичные ключи подписи (RS256) |
 | `GET /oauth/authorize`, `POST /oauth/authorize` | Authorization code + PKCE S256, требует Bearer-токен пользователя; согласие выдаётся отдельным шагом |
 | `POST /oauth/token` | `authorization_code`, `refresh_token` и `client_credentials` |
-| `GET /oauth/userinfo` | Claims по access-токену |
+| `GET /oauth/userinfo` | Claims по access-токену (пользовательскому или машинному) |
+| `GET /oauth/consent`, `POST /oauth/consent` | HTML-страница согласия и её решение (тикет вместо Bearer) |
 
 Параметры `/oauth/authorize`: `client_id`, `redirect_uri` (точное совпадение с зарегистрированным), `response_type=code`, `code_challenge`, `code_challenge_method=S256`, `state?`, `scope?` (подмножество скоупов клиента). Успех — `302` на `redirect_uri` с `code` и `state`; после проверки redirect URI ошибки тоже возвращаются редиректом (`error`, `error_description`).
 
@@ -115,7 +117,11 @@ TOTP (RFC 6238), 6 цифр, шаг 30 секунд, окно ±1 шаг.
 }
 ```
 
-Фронтенд показывает экран согласия и повторяет тот же запрос с `decision=allow` или `decision=deny`; разрешённые скоупы запоминаются в `oauth_grants`, и следующие авторизации этого клиента проходят без экрана. Отказ — редирект с `error=access_denied`. При `prompt=none` без выданного согласия — редирект с `error=consent_required` (как требует OIDC).
+В ответе есть `consent_url` — готовая страница согласия. Если запрос пришёл из браузера (`Accept: text/html`), API сразу делает на неё `302`.
+
+Страница `GET /oauth/consent?ticket=…` рендерится сервером: имя клиента и список скоупов, две кнопки (`decision=allow` / `deny`), строгий CSP без скриптов, `Cache-Control: no-store`. Тикет одноразовый, живёт 5 минут и заменяет cookie-сессию, поэтому страница работает без Bearer-заголовка. Фронтенд может вместо страницы повторить тот же запрос с `decision=allow` или `decision=deny`.
+
+Разрешённые скоупы запоминаются в `oauth_grants`, и следующие авторизации этого клиента проходят без экрана. Отказ — редирект с `error=access_denied`. При `prompt=none` без выданного согласия — редирект с `error=consent_required` (как требует OIDC).
 
 Обмен кода:
 
@@ -133,7 +139,9 @@ curl -X POST "$APP_URL/oauth/token" \
 
 ### client_credentials
 
-Только для confidential-клиентов: `grant_type=client_credentials`, `client_id`, `client_secret`, `scope?` (по умолчанию все скоупы клиента). Ответ — `access_token`, `token_type`, `expires_in`, `scope`, без refresh-токена и без `id_token`. Такой токен действует только в `/oauth/userinfo` (возвращает `sub` = `client_id`); пользовательские эндпоинты его отклоняют. Public-клиент получает `unauthorized_client`, скоуп вне списка клиента — `invalid_scope`. Токен живёт до истечения `ACCESS_TOKEN_TTL`; отозвать его досрочно можно только удалив клиента.
+Только для confidential-клиентов: `grant_type=client_credentials`, `client_id`, `client_secret`, `scope?` (по умолчанию все скоупы клиента). Ответ — `access_token`, `token_type`, `expires_in`, `scope`, без refresh-токена и без `id_token`. Такой токен действует только в `/oauth/userinfo` (возвращает `sub` = `client_id`); пользовательские эндпоинты его отклоняют. Public-клиент получает `unauthorized_client`, скоуп вне списка клиента — `invalid_scope`.
+
+Машинные токены хранятся в `client_tokens`, поэтому их можно отозвать досрочно: `POST /api/admin/oauth/clients/:clientId/revoke-tokens` (скоуп `admin:clients`) возвращает `{ "revoked": N }`, после чего отозванный токен сразу получает `401`. Новый токен выдаётся тем же `client_credentials`.
 
 ## Служебные эндпоинты
 
@@ -170,4 +178,4 @@ npm run db:init          # применяет db/schema.sql
 npm test                 # поднимает SMTP-фейк и два инстанса API, гоняет все наборы
 ```
 
-`npm test` нужен `DATABASE_URL` на одноразовую базу; наборы лежат в `tests/`, в CI (`.github/workflows/ci.yml`) используется сервисный PostgreSQL.
+`npm test` нужен `DATABASE_URL` на одноразовую базу; наборы лежат в `tests/`, в CI (`.github/workflows/ci.yml`) используется сервисный PostgreSQL. Раннер сам поднимает фейковый SMTP, два dev-инстанса и один production-инстанс (с проверкой fail-fast конфига, HSTS, CORS и `/metrics` с токеном).
