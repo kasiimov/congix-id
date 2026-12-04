@@ -708,9 +708,9 @@ function registerView() {
     content: `
       <form class="form" id="register-form" novalidate>
         <div class="field">
-          <label class="field__label" for="register-name">Имя <small>— необязательно</small></label>
+          <label class="field__label" for="register-name">Имя</label>
           <input class="input" id="register-name" name="name" type="text" autocomplete="name"
-                 maxlength="100" placeholder="Как к вам обращаться" />
+                 maxlength="100" placeholder="Как к вам обращаться" required />
         </div>
         <div class="field">
           <label class="field__label" for="register-email">Email</label>
@@ -722,7 +722,6 @@ function registerView() {
           hint: 'Минимум 8 символов; чем длиннее, тем лучше.',
         })}
         <div class="meter" data-score="0" id="password-meter" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-        <p class="hint">Создаётся обычный аккаунт Congix ID — без выбора роли.</p>
         <button class="btn btn--primary btn--block" type="submit">
           Создать аккаунт ${icon('arrowRight')}
         </button>
@@ -751,6 +750,7 @@ function registerView() {
     const value = password.value;
     const name = form.name.value.trim();
 
+    if (!name) return fieldError(form, 'name', 'Введите имя.');
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return fieldError(form, 'email', 'Введите корректный email.');
     }
@@ -765,7 +765,7 @@ function registerView() {
         const data = await api('/api/auth/register', {
           method: 'POST',
           auth: false,
-          body: { email, password: value, name: name || undefined },
+          body: { email, password: value, name },
         });
         setSession(data);
         state.user = data.user;
