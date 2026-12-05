@@ -101,7 +101,7 @@ check('consent remembered for the client', remembered.status === 302 && !!new UR
 check('token without verifier 400', (await call('POST', '/oauth/token', { form: { grant_type: 'authorization_code', client_id: clientId, code, redirect_uri: redirectUri } })).data?.error === 'invalid_request');
 check('token with wrong verifier 400', (await call('POST', '/oauth/token', { form: { grant_type: 'authorization_code', client_id: clientId, code, redirect_uri: redirectUri, code_verifier: 'wrong-verifier' } })).data?.error === 'invalid_grant');
 
-const auth2 = await authorizeFlow({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', scope: 'openid email profile' }, userToken);
+const auth2 = await authorizeFlow({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', nonce: 'test-oidc-nonce', scope: 'openid email profile' }, userToken);
 const code2 = new URL(auth2.location).searchParams.get('code');
 const exchanged = await call('POST', '/oauth/token', { form: { grant_type: 'authorization_code', client_id: clientId, code: code2, redirect_uri: redirectUri, code_verifier: verifier } });
 check('code exchange 200', exchanged.status === 200, exchanged.data);
