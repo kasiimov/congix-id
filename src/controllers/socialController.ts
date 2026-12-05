@@ -15,11 +15,64 @@ import {
   socialProviders,
 } from '../social';
 
-// The SPA reads these codes and shows a localized message.
+// Where the Congix ID SPA picks the result up.
 const RETURN_URL = `${config.appUrl}/app#/social`;
 
-function redirectWithError(res: Response, code: string): void {
-  res.redirect(302, `${RETURN_URL}?error=${encodeURIComponent(code)}`);
+/**
+ * Another Congix product may ask to receive the result instead: it passes
+ * ?return=<page> when starting, and only its own origins are accepted, so the
+ * flow cannot be used to hand a sign-in code to a foreign site.
+ */
+function readReturnTo(raw: unknown): string | null {
+  if (typeof raw !== 'string' || raw.length > 300) {
+    return null;
+  }
+
+  try {
+    const url = new URL(raw);
+    const appOrigin = new URL(config.appUrl).origin;
+    const allowed = url.origin === appOrigin || config.cors.origins.includes(url.origin);
+    if (!allowed) {
+      return null;
+    }
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLoopback(url.hostname))) {
+      return null;
+    }
+    return `${url.origin}${url.pathname}`;
+  } catch {
+    return null;
+  }
+}
+
+function isLoopback(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === '127.0.0.1';
+}
+
+/** Redirect back either to the SPA or to the requesting product's page. */
+function finish(
+  res: Response,
+  returnTo: string | null,
+  params: Record<string, string>,
+): void {
+  const query = new URLSearchParams(params).toString();
+  if (returnTo) {
+    res.redirect(302, `${returnTo}?${query}`);
+    return;
+  }
+  res.redirect(302, `${RETURN_URL}?${query}`);
+}
+
+function redirectWithError(
+  res: Response,
+  code: string,
+  returnTo: string | null = null,
+  provider: string | null = null,
+): void {
+  const params: Record<string, string> = { error: code };
+  if (provider) {
+    params.provider = provider;
+  }
+  finish(res, returnTo, params);
 }
 
 export function listSocialProviders(_req: Request, res: Response): void {
@@ -37,56 +90,60 @@ export function startSocialLogin(req: Request, res: Response): void {
     return;
   }
 
-  res.redirect(302, provider.authorizeUrl(signSocialState(provider.id)));
+  const returnTo = readReturnTo(req.query.return);
+  res.redirect(302, provider.authorizeUrl(signSocialState(provider.id, returnTo)));
 }
 
 export async function socialCallback(req: Request, res: Response): Promise<void> {
   const provider = findSocialProvider(String(req.params.provider ?? ''));
-  if (!provider || !provider.enabled) {
-    redirectWithError(res, 'provider');
-    return;
-  }
-
   const code = typeof req.query.code === 'string' ? req.query.code : '';
   const state = typeof req.query.state === 'string' ? req.query.state : '';
+  const saved = readSocialState(state);
 
-  // The state token is what stops a forged callback from logging somebody in.
-  if (!code || readSocialState(state) !== provider.id) {
-    redirectWithError(res, 'expired');
+  if (!provider || !provider.enabled) {
+    redirectWithError(res, 'provider', saved?.returnTo ?? null, provider?.id ?? null);
     return;
   }
+
+  // The state token is what stops a forged callback from logging somebody in.
+  if (!code || !saved || saved.provider !== provider.id) {
+    redirectWithError(res, 'expired', saved?.returnTo ?? null, provider.id);
+    return;
+  }
+
+  const returnTo = saved.returnTo;
 
   try {
     const accessToken = await provider.exchange(code);
     if (!accessToken) {
-      redirectWithError(res, 'provider');
+      redirectWithError(res, 'provider', returnTo, provider.id);
       return;
     }
 
     const identity = await provider.identity(accessToken);
     if (!identity.email) {
-      redirectWithError(res, 'no_email');
+      redirectWithError(res, 'no_email', returnTo, provider.id);
       return;
     }
     if (!identity.emailVerified) {
-      redirectWithError(res, 'email_unverified');
+      redirectWithError(res, 'email_unverified', returnTo, provider.id);
       return;
     }
 
     const user = await findOrCreateSocialUser(identity);
     if (await isUserBlocked(user.id)) {
-      redirectWithError(res, 'blocked');
+      redirectWithError(res, 'blocked', returnTo, provider.id);
       return;
     }
 
     const loginCode = await createSocialLoginCode(user.id);
-    res.redirect(302, `${RETURN_URL}?code=${encodeURIComponent(loginCode)}`);
+    finish(res, returnTo, { code: loginCode, provider: provider.id });
   } catch (error) {
     console.error(
       '[social] sign-in failed:',
       error instanceof Error ? error.message : error,
     );
-    redirectWithError(res, 'provider');
+    redirectWithError(res, 'provider', returnTo, provider.id);
   }
 }
 

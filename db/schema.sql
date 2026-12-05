@@ -30,6 +30,20 @@ CREATE INDEX IF NOT EXISTS users_role_idx ON users (role);
 
 -- One-time code handed to the SPA after a social sign-in redirect, so access
 -- and refresh tokens never appear in a URL or browser history.
+-- Congix Code (congix-code.uz) signs in with these accounts and keeps the
+-- student's learning data here: one JSON snapshot per user plus a revision
+-- that stops two devices from overwriting each other.
+CREATE TABLE IF NOT EXISTS code_state (
+  "userId" uuid PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+  data jsonb NOT NULL DEFAULT '{}'::jsonb,
+  revision bigint NOT NULL DEFAULT 1,
+  "updatedAt" timestamptz NOT NULL DEFAULT now()
+);
+
+-- Plan for Congix Code: { pro, proUntil, courses, aiUntil }. Written by the
+-- admin or by a payment, read by the site and its edge functions.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS "codePlan" jsonb NOT NULL DEFAULT '{}'::jsonb;
+
 CREATE TABLE IF NOT EXISTS social_login_codes (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   "codeHash" text NOT NULL UNIQUE,

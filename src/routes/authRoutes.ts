@@ -10,9 +10,12 @@ import {
   revokeSession,
 } from '../controllers/authController';
 import {
+  changePassword,
   confirmEmailVerification,
   confirmPasswordReset,
+  deleteAccount,
   requestEmailVerification,
+  updateMe,
   requestPasswordReset,
 } from '../controllers/accountController';
 import {
@@ -62,6 +65,7 @@ router.post('/verify-email/request', ipLimit, requestEmailVerification);
 router.post('/verify-email/confirm', confirmEmailVerification);
 router.post('/password/reset/request', ipLimit, requestPasswordReset);
 router.post('/password/reset/confirm', confirmPasswordReset);
+router.post('/password/change', requireAuth, changePassword);
 // Social sign-in: the browser is redirected to the provider and comes back
 // with a one-time code that the SPA exchanges for tokens.
 router.get('/oauth/providers', listSocialProviders);
@@ -75,6 +79,8 @@ router.post('/2fa/setup', requireAuth, setupTwoFactor);
 router.post('/2fa/enable', requireAuth, enableTwoFactor);
 router.post('/2fa/disable', requireAuth, disableTwoFactor);
 router.get('/me', requireAuth, me);
+router.patch('/me', requireAuth, updateMe);
+router.delete('/me', requireAuth, deleteAccount);
 router.get('/sessions', requireAuth, listUserSessions);
 router.delete('/sessions/:id', requireAuth, revokeSession);
 

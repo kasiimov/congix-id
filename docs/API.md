@@ -32,6 +32,8 @@
 | `POST /api/auth/logout` | `refreshToken` | `204`, идемпотентно |
 | `POST /api/auth/logout-all` | — | `204`, отзывает все сессии пользователя |
 | `GET /api/auth/me` | — | `200` + `user` + `scopes` |
+| `PATCH /api/auth/me` | `name` (1–60 символов) | `200` + обновлённый `user` |
+| `DELETE /api/auth/me` | `password` — подтверждение владельца | `204`, аккаунт и все его данные удаляются (сессии, коды, учебные данные) |
 | `GET /api/auth/sessions` | — | `200` + сессии, у текущей `current: true` |
 | `DELETE /api/auth/sessions/:id` | — | `204` / `404` |
 
@@ -55,6 +57,7 @@
 | `POST /api/auth/verify-email/confirm` | `token` | `200` |
 | `POST /api/auth/password/reset/request` | `email` | `202` (одинаково для существующего и неизвестного адреса) |
 | `POST /api/auth/password/reset/confirm` | `token`, `password` | `200`, все сессии отзываются |
+| `POST /api/auth/password/change` | `currentPassword`, `newPassword` (8–128) | `200`; остальные сессии остаются, поэтому вход не рвётся |
 
 Повторная отправка письма — не чаще раза в 60 секунд (cooldown), токены одноразовые: подтверждение живёт 24 часа, сброс пароля — 30 минут.
 
@@ -74,6 +77,12 @@ TOTP (RFC 6238), 6 цифр, шаг 30 секунд, окно ±1 шаг.
 
 ## Вход через внешние сервисы
 
+Начало входа — `GET /api/auth/oauth/:provider[?return=https://…]`. `return` —
+страница другого продукта Congix (только из разрешённых origin): туда после
+входа придёт `?code=…&provider=…`, а `POST /api/auth/oauth/exchange` обменяет
+код на токены. Без `return` результат забирает SPA Congix ID по адресу
+`APP_URL/app#/social`.
+
 Google, GitHub, GitLab и Yandex подключаются ключами в окружении; пока пары `*_CLIENT_ID` / `*_CLIENT_SECRET` нет, провайдер показан в интерфейсе выключенным.
 
 | Метод и путь | Описание |
@@ -86,6 +95,25 @@ Google, GitHub, GitLab и Yandex подключаются ключами в ок
 Аккаунт ищется по подтверждённому email провайдера; при первом входе создаётся обычный `user` с недоступным случайным паролем (войти по паролю можно после сброса). Неподтверждённая у провайдера почта отклоняется. Сам вход (`social_login`) пишется в аудит. Токены никогда не попадают в URL: браузер получает только одноразовый код в `#/social?code=…`.
 
 Переменные: `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `GITHUB_*`, `GITLAB_*`, `YANDEX_*`. Redirect URI для консоли провайдера: `${APP_URL}/api/auth/oauth/<provider>/callback`.
+
+## Congix Code (`/api/code`)
+
+Congix Code — статический сайт на своём домене, поэтому вся серверная часть
+для него живёт здесь. Все эндпоинты требуют `Authorization: Bearer <access>`.
+
+| Метод | Путь | Ответ |
+|---|---|---|
+| `GET` | `/api/code/plan` | `{ plan: { pro, proUntil, courses, aiUntil }, createdAt }` — тариф и дата регистрации |
+| `GET` | `/api/code/state` | `{ data, revision }` — снимок учебных данных; пустой снимок — `{ data: {}, revision: 0 }` |
+| `PUT` | `/api/code/state` | Тело `{ data: object, revision: number }`. Успех — `{ revision }`; устаревшая версия — `409 { error, data, revision }` с актуальным снимком |
+| `DELETE` | `/api/code/state` | `204` — удаляет учебные данные, аккаунт остаётся |
+
+Снимок — непрозрачный JSON для Congix Code (до 4 МБ): прогресс, тесты,
+задачи с черновиками, проекты. `data` должен быть объектом, `revision` —
+неотрицательным целым. Гонки двух устройств решает `revision`: клиент
+сливает полученный снимок со своим и повторяет запись.
+
+Тариф хранится в `users."codePlan"`; отдельного админ-эндпоинта пока нет.
 
 ## Скоупы и админка
 
@@ -196,7 +224,7 @@ curl -X POST "$APP_URL/oauth/token" \
 | `RATE_LIMIT_WINDOW_MS`, `RATE_LIMIT_MAX`, `LOGIN_RATE_LIMIT_MAX` | Лимиты попыток |
 | `RATE_LIMIT_STORE` | `postgres` (по умолчанию: счётчики в `rate_limit_buckets`, общие для всех инстансов) или `memory` (только для одного процесса) |
 | `TRUST_PROXY` | Число хопов прокси или подсеть для корректного IP |
-| `CORS_ORIGINS` | Список origin через запятую; в production без него CORS-заголовки не отправляются |
+| `CORS_ORIGINS` | Дополнительные origin через запятую. Origin Congix Code (`congix-code.uz`, `www.congix-code.uz`, `congix-code.netlify.app`) разрешены всегда |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | Отправка писем; в production `SMTP_HOST` обязателен |
 | `OIDC_ISSUER`, `OIDC_PRIVATE_KEY`, `OIDC_KEY_ID` | Issuer и RSA-ключ подписи ID-токенов (`OIDC_PRIVATE_KEY` обязателен в production) |
 | `METRICS_TOKEN` | Если задан, `/metrics` требует Bearer-токен |

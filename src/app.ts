@@ -2,6 +2,7 @@ import express, { NextFunction, Request, Response } from 'express';
 import { join } from 'node:path';
 import cors from 'cors';
 import authRoutes from './routes/authRoutes';
+import codeRoutes from './routes/codeRoutes';
 import adminRoutes from './routes/adminRoutes';
 import oauthRoutes from './routes/oauthRoutes';
 import { discoveryDocument } from './oidc';
@@ -43,6 +44,10 @@ export function createApp() {
   } else if (config.cors.origins.length > 0) {
     app.use(cors({ origin: config.cors.origins }));
   }
+
+  // Congix Code's learning-data snapshots carry a student's projects, so this
+  // route gets its own larger JSON limit before the global one applies.
+  app.use('/api/code', express.json({ limit: '4mb' }));
 
   app.use(express.json({ limit: '100kb' }));
   // OAuth token requests may arrive as application/x-www-form-urlencoded.
@@ -92,6 +97,7 @@ export function createApp() {
   });
 
   app.use('/api/auth', authRoutes);
+  app.use('/api/code', codeRoutes);
   app.use('/api/admin', adminRoutes);
   app.use('/oauth', oauthRoutes);
 

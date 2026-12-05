@@ -94,10 +94,26 @@ if (isProduction && !oidcIssuer.startsWith('https://')) {
 
 // Browser clients must be listed explicitly; development stays open so a local
 // frontend on another port keeps working.
-const corsOrigins = (readEnv('CORS_ORIGINS') ?? '')
-  .split(',')
-  .map((origin) => origin.trim())
-  .filter(Boolean);
+//
+// Congix Code runs on its own domain but signs in with these accounts, so its
+// origins are always allowed: without them the cross-origin API calls from
+// congix-code.uz would be blocked. CORS_ORIGINS adds further origins (Netlify
+// draft deploys, a custom domain) without touching code.
+const PRODUCT_ORIGINS = [
+  'https://congix-code.uz',
+  'https://www.congix-code.uz',
+  'https://congix-code.netlify.app',
+];
+
+const corsOrigins = [
+  ...new Set([
+    ...PRODUCT_ORIGINS,
+    ...(readEnv('CORS_ORIGINS') ?? '')
+      .split(',')
+      .map((origin) => origin.trim())
+      .filter(Boolean),
+  ]),
+];
 
 const metricsToken = readEnv('METRICS_TOKEN') ?? null;
 
@@ -165,7 +181,7 @@ export const config = {
   },
   cors: {
     origins: corsOrigins,
-    allowAll: !isProduction && corsOrigins.length === 0,
+    allowAll: !isProduction,
   },
   metricsToken,
   social,

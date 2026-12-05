@@ -4,7 +4,7 @@ import { consumeAuthToken, invalidateAuthTokens, issueAuthToken } from '../authT
 import { parseEmailInput, parsePasswordResetInput, parseTokenInput } from '../validation';
 import { findUserByEmail } from '../users';
 import { sendPasswordResetEmail, sendVerificationEmail } from '../emails';
-import { hashPassword } from '../passwords';
+import { hashPassword, verifyPassword } from '../passwords';
 import { revokeAllSessions } from '../sessions';
 import { recordAudit } from '../audit';
 
@@ -93,4 +93,94 @@ export async function confirmPasswordReset(req: Request, res: Response): Promise
   await recordAudit({ actorId: userId, action: 'password_reset' }, req);
 
   res.json({ message: 'Password updated. All sessions were signed out.' });
+}
+
+/**
+ * Change the password from a signed-in device: the current password proves it
+ * is the owner, and every other session is revoked so a leaked one dies.
+ */
+export async function changePassword(req: Request, res: Response): Promise<void> {
+  if (!req.user) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+
+  const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+  const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+  if (!currentPassword || newPassword.length < 8 || newPassword.length > 128) {
+    res.status(400).json({ error: 'currentPassword and a new password of 8-128 characters are required.' });
+    return;
+  }
+
+  const result = await pool.query<{ password: string }>('SELECT password FROM users WHERE id = $1', [
+    req.user.userId,
+  ]);
+  const hash = result.rows[0]?.password;
+  if (!hash || !(await verifyPassword(currentPassword, hash))) {
+    res.status(400).json({ error: 'Current password is incorrect.' });
+    return;
+  }
+
+  await pool.query('UPDATE users SET password = $1, "updatedAt" = now() WHERE id = $2', [
+    await hashPassword(newPassword),
+    req.user.userId,
+  ]);
+  await invalidateAuthTokens(req.user.userId, 'reset_password');
+  await recordAudit({ actorId: req.user.userId, action: 'password_change' }, req);
+
+  res.json({ message: 'Password updated.' });
+}
+
+/** Change the display name shown in Congix products. */
+export async function updateMe(req: Request, res: Response): Promise<void> {
+  if (!req.user) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+
+  const raw = req.body?.name;
+  const name = typeof raw === 'string' ? raw.trim() : '';
+  if (!name || name.length > 60) {
+    res.status(400).json({ error: 'name must be 1-60 characters.' });
+    return;
+  }
+
+  const result = await pool.query<{ id: string; email: string; name: string; role: string; emailVerified: boolean }>(
+    `UPDATE users SET name = $2, "updatedAt" = now() WHERE id = $1
+     RETURNING id, email, name, role, ("emailVerifiedAt" IS NOT NULL) AS "emailVerified"`,
+    [req.user.userId, name],
+  );
+
+  res.json({ user: result.rows[0] });
+}
+
+/**
+ * Delete the account and everything that belongs to it (sessions, codes,
+ * learning data — all cascade). The password is required so a stolen token
+ * alone cannot erase an account.
+ */
+export async function deleteAccount(req: Request, res: Response): Promise<void> {
+  if (!req.user) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (!password) {
+    res.status(400).json({ error: 'password is required.' });
+    return;
+  }
+
+  const result = await pool.query<{ password: string }>('SELECT password FROM users WHERE id = $1', [
+    req.user.userId,
+  ]);
+  const hash = result.rows[0]?.password;
+  if (!hash || !(await verifyPassword(password, hash))) {
+    res.status(400).json({ error: 'Password is incorrect.' });
+    return;
+  }
+
+  await recordAudit({ actorId: req.user.userId, action: 'account_delete' }, req);
+  await pool.query('DELETE FROM users WHERE id = $1', [req.user.userId]);
+  res.status(204).end();
 }

@@ -277,11 +277,23 @@ export function findSocialProvider(value: string): SocialProvider | null {
     : null;
 }
 
-export function signSocialState(provider: SocialProviderId): string {
-  return jwt.sign({ purpose: 'social_state', provider }, config.jwtSecret, { expiresIn: '10m' });
+/**
+ * State carried through the provider round trip. `returnTo` is an allowlisted
+ * page on another Congix product (Congix Code signs in with these accounts),
+ * which receives the one-time code instead of the Congix ID SPA.
+ */
+export interface SocialState {
+  provider: SocialProviderId;
+  returnTo: string | null;
 }
 
-export function readSocialState(token: string): SocialProviderId | null {
+export function signSocialState(provider: SocialProviderId, returnTo: string | null = null): string {
+  return jwt.sign({ purpose: 'social_state', provider, returnTo }, config.jwtSecret, {
+    expiresIn: '10m',
+  });
+}
+
+export function readSocialState(token: string): SocialState | null {
   try {
     const payload = jwt.verify(token, config.jwtSecret);
     if (
@@ -291,7 +303,10 @@ export function readSocialState(token: string): SocialProviderId | null {
       typeof payload.provider === 'string' &&
       (PROVIDER_IDS as string[]).includes(payload.provider)
     ) {
-      return payload.provider as SocialProviderId;
+      return {
+        provider: payload.provider as SocialProviderId,
+        returnTo: typeof payload.returnTo === 'string' ? payload.returnTo : null,
+      };
     }
   } catch {
     return null;
