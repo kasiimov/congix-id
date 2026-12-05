@@ -66,6 +66,7 @@ export interface IssueCodeInput {
   userId: string;
   redirectUri: string;
   codeChallenge: string;
+  nonce: string | null;
   scopes: string[];
 }
 
@@ -74,9 +75,18 @@ export async function issueCode(input: IssueCodeInput): Promise<string> {
   const expiresAt = new Date(Date.now() + CODE_TTL_MS);
 
   await pool.query(
-    `INSERT INTO oauth_codes ("codeHash", "clientId", "userId", "redirectUri", "codeChallenge", scopes, "expiresAt")
-     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-    [sha256(code), input.clientId, input.userId, input.redirectUri, input.codeChallenge, input.scopes, expiresAt],
+    `INSERT INTO oauth_codes ("codeHash", "clientId", "userId", "redirectUri", "codeChallenge", nonce, scopes, "expiresAt")
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [
+      sha256(code),
+      input.clientId,
+      input.userId,
+      input.redirectUri,
+      input.codeChallenge,
+      input.nonce,
+      input.scopes,
+      expiresAt,
+    ],
   );
 
   return code;
@@ -87,6 +97,7 @@ export interface ConsumedCode {
   clientId: string;
   redirectUri: string;
   codeChallenge: string;
+  nonce: string | null;
   scopes: string[];
 }
 
@@ -98,6 +109,7 @@ export interface ConsentTicketInput {
   redirectUri: string;
   scopes: string[];
   codeChallenge: string;
+  nonce: string | null;
   state: string | null;
 }
 
@@ -110,14 +122,15 @@ export async function createConsentTicket(input: ConsentTicketInput): Promise<st
   const expiresAt = new Date(Date.now() + CONSENT_TICKET_TTL_MS);
 
   await pool.query(
-    `INSERT INTO consent_tickets (jti, "userId", "clientId", "redirectUri", "codeChallenge", state, scopes, "expiresAt")
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    `INSERT INTO consent_tickets (jti, "userId", "clientId", "redirectUri", "codeChallenge", nonce, state, scopes, "expiresAt")
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
     [
       jti,
       input.userId,
       input.clientId,
       input.redirectUri,
       input.codeChallenge,
+      input.nonce,
       input.state,
       input.scopes,
       expiresAt,
@@ -130,7 +143,7 @@ export async function createConsentTicket(input: ConsentTicketInput): Promise<st
 /** Reads a consent ticket without spending it, so the page can be rendered. */
 export async function findConsentTicket(jti: string): Promise<StoredConsentTicket | null> {
   const result = await pool.query<StoredConsentTicket>(
-    `SELECT jti, "userId", "clientId", "redirectUri", "codeChallenge", state, scopes
+    `SELECT jti, "userId", "clientId", "redirectUri", "codeChallenge", nonce, state, scopes
        FROM consent_tickets
       WHERE jti = $1 AND "usedAt" IS NULL AND "expiresAt" > now()`,
     [jti],
@@ -143,7 +156,7 @@ export async function consumeConsentTicket(jti: string): Promise<StoredConsentTi
   const result = await pool.query<StoredConsentTicket>(
     `UPDATE consent_tickets SET "usedAt" = now()
       WHERE jti = $1 AND "usedAt" IS NULL AND "expiresAt" > now()
-      RETURNING jti, "userId", "clientId", "redirectUri", "codeChallenge", state, scopes`,
+      RETURNING jti, "userId", "clientId", "redirectUri", "codeChallenge", nonce, state, scopes`,
     [jti],
   );
   return result.rows[0] ?? null;
@@ -205,7 +218,7 @@ export async function consumeCode(code: string): Promise<ConsumedCode | null> {
   const result = await pool.query<ConsumedCode>(
     `UPDATE oauth_codes SET "usedAt" = now()
       WHERE "codeHash" = $1 AND "usedAt" IS NULL AND "expiresAt" > now()
-      RETURNING "userId", "clientId", "redirectUri", "codeChallenge", scopes`,
+      RETURNING "userId", "clientId", "redirectUri", "codeChallenge", nonce, scopes`,
     [sha256(code)],
   );
   return result.rows[0] ?? null;

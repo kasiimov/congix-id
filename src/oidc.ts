@@ -37,10 +37,13 @@ export function jwks(): { keys: Record<string, unknown>[] } {
   return { keys: [{ ...jwk, kid: config.oidc.keyId, use: 'sig', alg: 'RS256' }] };
 }
 
-export function signIdToken(user: PublicUser, clientId: string, scopes: string[]): string {
+export function signIdToken(user: PublicUser, clientId: string, scopes: string[], nonce?: string | null): string {
   const { privateKey: key } = ensureKeys();
   const claims: Record<string, unknown> = {};
 
+  if (nonce) {
+    claims.nonce = nonce;
+  }
   if (scopes.includes('profile')) {
     claims.name = user.name;
   }

@@ -5,7 +5,7 @@ import { jwks } from '../oidc';
 
 const router = Router();
 
-router.get('/authorize', requireAuth, authorize);
+router.get('/authorize', authorize);
 // The consent decision and any long parameter list can be posted as a form.
 router.post('/authorize', requireAuth, authorize);
 // The consent page carries a short-lived ticket instead of a cookie session.

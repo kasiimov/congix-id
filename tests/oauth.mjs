@@ -67,6 +67,9 @@ async function authorizeFlow(params, token) {
 
 check('authorize needs auth 401', (await call('GET', authUrl({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256' }))).status === 401);
 
+const browserAuthorize = await call('GET', authUrl({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', state: 'browser-state' }), { accept: 'text/html' });
+check('unauthenticated browser is sent to the sign-in app', browserAuthorize.status === 302 && new URL(browserAuthorize.location).hash.startsWith('#/authorize?'), browserAuthorize.location);
+
 const denied = await call('GET', authUrl({ client_id: clientId, redirect_uri: 'https://evil.example/cb', response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256' }), { token: userToken });
 check('unregistered redirect 400 (no open redirect)', denied.status === 400 && !denied.location, denied.location);
 
@@ -79,7 +82,7 @@ check('implicit flow rejected', badType.status === 302 && new URL(badType.locati
 const badScope = await call('GET', authUrl({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', scope: 'admin:users' }), { token: userToken });
 check('scope outside client rejected', badScope.status === 302 && new URL(badScope.location).searchParams.get('error') === 'invalid_scope', badScope.location);
 
-const consentParams = { client_id: clientId, redirect_uri: redirectUri, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', state: 'xyz', scope: 'openid email profile' };
+const consentParams = { client_id: clientId, redirect_uri: redirectUri, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', state: 'xyz', nonce: 'test-oidc-nonce', scope: 'openid email profile' };
 const consent = await call('GET', authUrl(consentParams), { token: userToken });
 check('consent required first time', consent.status === 200 && consent.data?.consent_required === true, consent.data);
 check('consent names the client', consent.data?.client?.name === 'Public app', consent.data?.client);
@@ -112,7 +115,7 @@ const idClaims = b64urlJson(payload);
 const publicKey = createPublicKey({ key: { kty: jwk.kty, n: jwk.n, e: jwk.e }, format: 'jwk' });
 const signatureValid = verifySignature('RSA-SHA256', Buffer.from(`${header}.${payload}`), publicKey, Buffer.from(signature, 'base64url'));
 check('id_token RS256 signature verifies', signatureValid && idHeader.alg === 'RS256', idHeader);
-check('id_token claims', idClaims.iss === 'http://127.0.0.1:4111' && idClaims.aud === clientId && idClaims.sub === userId && idClaims.email === email && idClaims.email_verified === false, idClaims);
+check('id_token claims', idClaims.iss === 'http://127.0.0.1:4111' && idClaims.aud === clientId && idClaims.sub === userId && idClaims.email === email && idClaims.email_verified === false && idClaims.nonce === 'test-oidc-nonce', idClaims);
 
 check('code replay invalid_grant', (await call('POST', '/oauth/token', { form: { grant_type: 'authorization_code', client_id: clientId, code: code2, redirect_uri: redirectUri, code_verifier: verifier } })).data?.error === 'invalid_grant');
 
@@ -126,6 +129,52 @@ const noSecret = await call('POST', '/oauth/token', { form: { grant_type: 'autho
 check('confidential client requires secret', noSecret.status === 401 && noSecret.data?.error === 'invalid_client', noSecret.data);
 const withSecret = await call('POST', '/oauth/token', { form: { grant_type: 'authorization_code', client_id: confClient.data.clientId, client_secret: confClient.data.clientSecret, code: code4, redirect_uri: 'https://conf.example/cb', code_verifier: verifier } });
 check('confidential client with secret 200', withSecret.status === 200, withSecret.data);
+
+const firebaseRedirectUri = 'https://firebase.example/cb';
+const firebaseClient = await call('POST', '/api/admin/oauth/clients', {
+  token: userToken,
+  body: { name: 'Firebase OIDC client', redirectUris: [firebaseRedirectUri], isPublic: false },
+});
+const firebaseParams = {
+  client_id: firebaseClient.data.clientId,
+  redirect_uri: firebaseRedirectUri,
+  response_type: 'code',
+  scope: 'openid email profile',
+  nonce: 'firebase-oidc-nonce',
+};
+const firebaseConsent = await call('GET', authUrl(firebaseParams), {
+  token: userToken,
+  accept: 'application/json',
+});
+const firebaseConsentURL = firebaseConsent.data?.consent_url
+  ? new URL(firebaseConsent.data.consent_url)
+  : null;
+const firebaseConsentPage = firebaseConsentURL
+  ? await call('GET', firebaseConsentURL.pathname + firebaseConsentURL.search)
+  : null;
+check('confidential OIDC client requires consent in browser flow', firebaseConsent.status === 200 && firebaseConsent.data?.consent_required === true, firebaseConsent.data);
+const firebaseConsentTicket = firebaseConsentURL?.searchParams.get('ticket');
+const firebaseApproved = firebaseConsentTicket
+  ? await call('POST', '/oauth/consent', { form: { ticket: firebaseConsentTicket, decision: 'allow' } })
+  : null;
+check('OIDC consent page renders the requesting app', firebaseConsentPage?.status === 200 && typeof firebaseConsentPage.data === 'string' && firebaseConsentPage.data.includes('Firebase OIDC client'), firebaseConsentPage?.status);
+const firebaseRedirect = firebaseApproved?.location ? new URL(firebaseApproved.location) : null;
+const firebaseCode = firebaseRedirect?.searchParams.get('code');
+check('confidential OIDC browser receives authorization code', firebaseApproved?.status === 302 && !!firebaseCode, firebaseApproved?.location);
+const firebaseToken = await call('POST', '/oauth/token', {
+  form: {
+    grant_type: 'authorization_code',
+    client_id: firebaseClient.data.clientId,
+    client_secret: firebaseClient.data.clientSecret,
+    code: firebaseCode,
+    redirect_uri: firebaseParams.redirect_uri,
+  },
+});
+const firebaseIdClaims = typeof firebaseToken.data?.id_token === 'string'
+  ? b64urlJson(firebaseToken.data.id_token.split('.')[1])
+  : null;
+check('confidential OIDC code exchange supports no PKCE verifier', firebaseToken.status === 200, firebaseToken.data);
+check('OIDC nonce survives authorization and consent', firebaseIdClaims?.nonce === 'firebase-oidc-nonce', firebaseIdClaims);
 
 const userinfo = await call('GET', '/oauth/userinfo', { token: exchanged.data.access_token });
 check('userinfo by oauth access token', userinfo.status === 200 && userinfo.data?.sub === userId && userinfo.data?.email === email, userinfo.data);

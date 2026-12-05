@@ -11,6 +11,7 @@ const toastRoot = document.getElementById('toasts');
 const modalRoot = document.getElementById('modal-root');
 
 const REFRESH_KEY = 'congix.refresh';
+const PENDING_OIDC_KEY = 'congix.oidc.pending';
 const PAGE_SIZE = 20;
 
 const state = {
@@ -245,6 +246,7 @@ function humanizeError(message, status) {
 }
 
 let refreshPromise = null;
+let authorizationInFlight = false;
 
 async function refreshAccess() {
   if (!state.refresh) throw new ApiError('Сессия истекла. Войдите заново.', 401);
@@ -290,9 +292,9 @@ function clearSession() {
   storeRefresh(null);
 }
 
-async function api(path, { method = 'GET', body, auth = true } = {}) {
+async function api(path, { method = 'GET', body, auth = true, headers: extraHeaders = {} } = {}) {
   const send = () => {
-    const headers = {};
+    const headers = { ...extraHeaders };
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (auth && state.access) headers.authorization = `Bearer ${state.access}`;
     return fetch(path, {
@@ -326,6 +328,94 @@ async function api(path, { method = 'GET', body, auth = true } = {}) {
     );
   }
   return data;
+}
+
+function savePendingAuthorization(params) {
+  try {
+    sessionStorage.setItem(PENDING_OIDC_KEY, params.toString());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readPendingAuthorization() {
+  try {
+    const raw = sessionStorage.getItem(PENDING_OIDC_KEY);
+    return raw ? new URLSearchParams(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function clearPendingAuthorization() {
+  try {
+    sessionStorage.removeItem(PENDING_OIDC_KEY);
+  } catch {
+    /* the in-memory route still proceeds when session storage is unavailable */
+  }
+}
+
+async function continuePendingAuthorization() {
+  const params = readPendingAuthorization();
+  if (!params) return false;
+
+  try {
+    const result = await api(`/oauth/authorize?${params.toString()}`, {
+      headers: { accept: 'application/json' },
+    });
+    clearPendingAuthorization();
+
+    if (result?.consent_required && typeof result.consent_url === 'string') {
+      const consentUrl = new URL(result.consent_url, window.location.origin);
+      if (consentUrl.origin !== window.location.origin || consentUrl.pathname !== '/oauth/consent') {
+        throw new Error('Некорректная ссылка согласия.');
+      }
+      window.location.assign(consentUrl.toString());
+      return true;
+    }
+
+    if (typeof result?.redirect_to === 'string') {
+      const expected = new URL(params.get('redirect_uri') ?? '');
+      const destination = new URL(result.redirect_to);
+      if (destination.origin !== expected.origin || destination.pathname !== expected.pathname) {
+        throw new Error('Адрес возврата не совпадает с запросом входа.');
+      }
+      window.location.assign(destination.toString());
+      return true;
+    }
+
+    throw new Error('Congix ID не вернул адрес завершения входа.');
+  } catch (error) {
+    if (error.status === 401) {
+      window.location.hash = '#/login';
+      return true;
+    }
+    clearPendingAuthorization();
+    toast(error.message || t('errGeneric'), 'error');
+    window.location.hash = '#/overview';
+    return true;
+  }
+}
+
+async function handleAuthorizationRoute() {
+  if (authorizationInFlight) return;
+  authorizationInFlight = true;
+  try {
+    const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '');
+    if (!savePendingAuthorization(params)) {
+      toast('Для продолжения входа разрешите хранилище сессии в браузере.', 'error');
+      window.location.hash = '#/login';
+      return;
+    }
+    if (!state.access) {
+      window.location.hash = '#/login';
+      return;
+    }
+    await continuePendingAuthorization();
+  } finally {
+    authorizationInFlight = false;
+  }
 }
 
 function can(scope) {
@@ -742,6 +832,7 @@ function loginView() {
         }
         setSession(data);
         await hydrateUser();
+        if (await continuePendingAuthorization()) return;
         toast(`С возвращением, ${state.user?.name || state.user?.email || ''}`.trim());
         window.location.hash = '#/overview';
       } catch (error) {
@@ -862,6 +953,7 @@ function registerView() {
         setSession(data);
         state.user = data.user;
         state.scopes = data.scopes ?? [];
+        if (await continuePendingAuthorization()) return;
         toast('Аккаунт создан. Проверьте почту, чтобы подтвердить email.', 'success', 6000);
         window.location.hash = '#/overview';
       } catch (error) {
@@ -938,6 +1030,7 @@ function twoFactorView() {
         state.pendingTicket = null;
         setSession(data);
         await hydrateUser();
+        if (await continuePendingAuthorization()) return;
         toast('Вход подтверждён.');
         window.location.hash = '#/overview';
       } catch (error) {
@@ -2348,6 +2441,7 @@ async function handleSocialReturn() {
       });
       setSession(data);
       await hydrateUser();
+      if (await continuePendingAuthorization()) return;
       toast(t('loginSub'));
       window.location.hash = '#/overview';
       return;
@@ -2464,6 +2558,11 @@ function currentRoute() {
 function renderRoute() {
   const route = currentRoute() || (state.access ? '/overview' : '/login');
 
+  if (route === '/authorize' || route.startsWith('/authorize?')) {
+    void handleAuthorizationRoute();
+    return;
+  }
+
   if (!state.access && !PUBLIC_ROUTES.has(route)) {
     go('#/login');
     return;
@@ -2515,6 +2614,7 @@ async function boot() {
     }
   }
 
+  if (state.access && await continuePendingAuthorization()) return;
   renderRoute();
 }
 
