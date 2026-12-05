@@ -69,6 +69,7 @@ check('authorize needs auth 401', (await call('GET', authUrl({ client_id: client
 
 const browserAuthorize = await call('GET', authUrl({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', state: 'browser-state' }), { accept: 'text/html' });
 check('unauthenticated browser is sent to the sign-in app', browserAuthorize.status === 302 && new URL(browserAuthorize.location).hash.startsWith('#/authorize?'), browserAuthorize.location);
+check('invalid bearer token is rejected', (await call('GET', authUrl({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code' }), { token: 'invalid' })).status === 401);
 
 const denied = await call('GET', authUrl({ client_id: clientId, redirect_uri: 'https://evil.example/cb', response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256' }), { token: userToken });
 check('unregistered redirect 400 (no open redirect)', denied.status === 400 && !denied.location, denied.location);
