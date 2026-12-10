@@ -164,10 +164,7 @@ function icon(name, className = '') {
 function logoMark(size = '') {
   return `<span class="mark ${size}">
     <span class="mark__glyph" aria-hidden="true">
-      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path d="M12 2.6 5 5.8v5.4c0 4.5 2.9 7.7 7 9.3 4.1-1.6 7-4.8 7-9.3V5.8l-7-3.2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
-        <circle cx="12" cy="11.8" r="2.3" fill="#3b82f6"/>
-      </svg>
+      <img src="/app/icons/logo.png" alt="" width="512" height="512" />
     </span>
     <span class="mark__name">Congix <span>ID</span></span>
   </span>`;

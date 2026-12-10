@@ -199,7 +199,7 @@ curl -X POST "$APP_URL/oauth/token" \
 | `GET /app` | Экран входа, регистрации, дашборд (обзор, 2FA, сессии, админка, OAuth-клиенты) |
 | `GET /verify-email?token=…` | Подтверждение почты по ссылке из письма |
 | `GET /reset-password?token=…` | Установка нового пароля по ссылке из письма |
-| `GET /app/*` | Ассеты: `app.js`, `styles.css`, `favicon.svg` |
+| `GET /app/*` | Ассеты: `app.js`, `styles.css`, `icons/` |
 
 Страницы отдаются с `Cache-Control: no-store` и CSP (`default-src 'self'`, без inline-скриптов и внешних источников). Access-токен хранится только в памяти вкладки, refresh-токен — в `localStorage` и ротируется сервером; при 401 клиент один раз обновляет пару токенов и повторяет запрос. `GET /` по-прежнему отвечает JSON.
 
