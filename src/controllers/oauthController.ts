@@ -40,6 +40,31 @@ function wantsHtml(req: Request): boolean {
   return (req.header('accept') ?? '').includes('text/html');
 }
 
+function wantsJson(req: Request): boolean {
+  return (req.header('accept') ?? '').includes('application/json');
+}
+
+function redirectToAuthorizationApp(req: Request, res: Response): void {
+  const params = new URLSearchParams();
+  for (const name of [
+    'client_id',
+    'redirect_uri',
+    'response_type',
+    'scope',
+    'state',
+    'nonce',
+    'code_challenge',
+    'code_challenge_method',
+    'prompt',
+  ]) {
+    const value = readParam(req.query[name]);
+    if (value) params.set(name, value);
+  }
+  const appUrl = new URL('/app', config.appUrl);
+  appUrl.hash = `/authorize?${params.toString()}`;
+  res.redirect(302, appUrl.toString());
+}
+
 const CONSENT_HEADERS = {
   'Cache-Control': 'no-store',
   // The page is fully self-contained: no scripts, forms only to this origin.
@@ -80,6 +105,7 @@ function tokenPayload(
   refreshToken: string,
   clientId: string,
   scopes: string[],
+  nonce?: string | null,
 ) {
   const body: Record<string, unknown> = {
     access_token: signAccessToken(user, sessionId),
@@ -90,7 +116,7 @@ function tokenPayload(
   };
 
   if (scopes.includes('openid')) {
-    body.id_token = signIdToken(user, clientId, scopes);
+    body.id_token = signIdToken(user, clientId, scopes, nonce);
   }
 
   return body;
@@ -98,6 +124,10 @@ function tokenPayload(
 
 export async function authorize(req: Request, res: Response): Promise<void> {
   if (!req.user) {
+    if (req.method === 'GET' && wantsHtml(req)) {
+      redirectToAuthorizationApp(req, res);
+      return;
+    }
     res.status(401).json({ error: 'Authentication required.' });
     return;
   }
@@ -130,7 +160,11 @@ export async function authorize(req: Request, res: Response): Promise<void> {
     if (state) {
       url.searchParams.set('state', state);
     }
-    res.redirect(302, url.toString());
+    if (wantsJson(req)) {
+      res.json({ redirect_to: url.toString() });
+    } else {
+      res.redirect(302, url.toString());
+    }
   };
 
   if (authorizationParam(req, 'response_type') !== 'code') {
@@ -142,11 +176,24 @@ export async function authorize(req: Request, res: Response): Promise<void> {
   }
 
   const codeChallenge = authorizationParam(req, 'code_challenge');
-  if (!codeChallenge || authorizationParam(req, 'code_challenge_method') !== 'S256') {
+  const codeChallengeMethod = authorizationParam(req, 'code_challenge_method');
+  if (
+    (!client.secretHash && (!codeChallenge || codeChallengeMethod !== 'S256')) ||
+    (codeChallenge && codeChallengeMethod !== 'S256') ||
+    (!codeChallenge && codeChallengeMethod)
+  ) {
     redirectWith({
       error: 'invalid_request',
-      error_description: 'PKCE with code_challenge_method=S256 is required.',
+      error_description: client.secretHash
+        ? 'PKCE must use code_challenge_method=S256 when supplied.'
+        : 'PKCE with code_challenge_method=S256 is required for public clients.',
     });
+    return;
+  }
+
+  const nonce = authorizationParam(req, 'nonce');
+  if (nonce && nonce.length > 512) {
+    redirectWith({ error: 'invalid_request', error_description: 'nonce is too long.' });
     return;
   }
 
@@ -194,7 +241,8 @@ export async function authorize(req: Request, res: Response): Promise<void> {
       clientId: client.clientId,
       redirectUri,
       scopes: requested,
-      codeChallenge,
+      codeChallenge: codeChallenge ?? '',
+      nonce,
       state,
     });
     const consentUrl = `${config.appUrl}/oauth/consent?ticket=${encodeURIComponent(ticket)}`;
@@ -223,7 +271,8 @@ export async function authorize(req: Request, res: Response): Promise<void> {
     clientId: client.clientId,
     userId: req.user.userId,
     redirectUri,
-    codeChallenge,
+    codeChallenge: codeChallenge ?? '',
+    nonce,
     scopes: requested,
   });
 
@@ -244,14 +293,13 @@ export async function token(req: Request, res: Response): Promise<void> {
       oauthError(res, 400, 'invalid_request', 'client_id, code and redirect_uri are required.');
       return;
     }
-    if (!verifier) {
-      oauthError(res, 400, 'invalid_request', 'code_verifier is required.');
-      return;
-    }
-
     const client = await findClient(clientId);
     if (!client) {
       oauthError(res, 400, 'invalid_client');
+      return;
+    }
+    if (!client.secretHash && !verifier) {
+      oauthError(res, 400, 'invalid_request', 'code_verifier is required for public clients.');
       return;
     }
     if (client.secretHash) {
@@ -267,7 +315,7 @@ export async function token(req: Request, res: Response): Promise<void> {
       !consumed ||
       consumed.clientId !== client.clientId ||
       consumed.redirectUri !== redirectUri ||
-      !verifyPkce(verifier, consumed.codeChallenge)
+      (consumed.codeChallenge !== '' && (!verifier || !verifyPkce(verifier, consumed.codeChallenge)))
     ) {
       oauthError(res, 400, 'invalid_grant');
       return;
@@ -280,7 +328,9 @@ export async function token(req: Request, res: Response): Promise<void> {
     }
 
     const session = await createSession(user.id, sessionContext(req), client.clientId);
-    res.json(tokenPayload(user, session.id, session.refreshToken, client.clientId, consumed.scopes));
+    res.json(
+      tokenPayload(user, session.id, session.refreshToken, client.clientId, consumed.scopes, consumed.nonce),
+    );
     return;
   }
 
@@ -450,6 +500,7 @@ export async function consentDecision(req: Request, res: Response): Promise<void
     userId: stored.userId,
     redirectUri: stored.redirectUri,
     codeChallenge: stored.codeChallenge,
+    nonce: stored.nonce,
     scopes: stored.scopes,
   });
   redirectTo(res, stored.redirectUri, { code }, stored.state);

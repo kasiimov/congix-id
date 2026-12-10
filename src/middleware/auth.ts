@@ -109,6 +109,25 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
   next();
 }
 
+export async function optionalAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const authorization = req.header('authorization');
+  if (!authorization) {
+    next();
+    return;
+  }
+
+  const token = readBearer(req);
+  const payload = token ? verifyToken(token) : null;
+  const user = payload ? await authenticateUser(payload) : null;
+  if (!user) {
+    res.status(401).json({ error: 'Invalid or expired token.' });
+    return;
+  }
+
+  req.user = user;
+  next();
+}
+
 /**
  * Accepts a user access token or a client_credentials token. Only endpoints
  * that make sense for a machine (userinfo) use this; user endpoints stay on

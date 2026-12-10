@@ -1,11 +1,11 @@
 import { Router } from 'express';
 import { authorize, consentDecision, consentPage, token, userinfo } from '../controllers/oauthController';
-import { requireAuth, requireUserOrClient } from '../middleware/auth';
+import { optionalAuth, requireAuth, requireUserOrClient } from '../middleware/auth';
 import { jwks } from '../oidc';
 
 const router = Router();
 
-router.get('/authorize', requireAuth, authorize);
+router.get('/authorize', optionalAuth, authorize);
 // The consent decision and any long parameter list can be posted as a form.
 router.post('/authorize', requireAuth, authorize);
 // The consent page carries a short-lived ticket instead of a cookie session.

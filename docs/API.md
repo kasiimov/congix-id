@@ -145,12 +145,14 @@ Congix Code — статический сайт на своём домене, п
 |---|---|
 | `GET /.well-known/openid-configuration` | Discovery: issuer, endpoints, поддерживаемые flow, алгоритмы |
 | `GET /oauth/jwks.json` | Публичные ключи подписи (RS256) |
-| `GET /oauth/authorize`, `POST /oauth/authorize` | Authorization code + PKCE S256, требует Bearer-токен пользователя; согласие выдаётся отдельным шагом |
+| `GET /oauth/authorize`, `POST /oauth/authorize` | Authorization code; API-клиент передаёт Bearer-токен, браузер без сессии перенаправляется в `/app#/authorize` и продолжает после входа |
 | `POST /oauth/token` | `authorization_code`, `refresh_token` и `client_credentials` |
 | `GET /oauth/userinfo` | Claims по access-токену (пользовательскому или машинному) |
 | `GET /oauth/consent`, `POST /oauth/consent` | HTML-страница согласия и её решение (тикет вместо Bearer) |
 
-Параметры `/oauth/authorize`: `client_id`, `redirect_uri` (точное совпадение с зарегистрированным), `response_type=code`, `code_challenge`, `code_challenge_method=S256`, `state?`, `scope?` (подмножество скоупов клиента). Успех — `302` на `redirect_uri` с `code` и `state`; после проверки redirect URI ошибки тоже возвращаются редиректом (`error`, `error_description`).
+Параметры `/oauth/authorize`: `client_id`, `redirect_uri` (точное совпадение с зарегистрированным), `response_type=code`, `state?`, `nonce?`, `scope?` (подмножество скоупов клиента). Public-клиент обязан передавать `code_challenge` и `code_challenge_method=S256`; confidential-клиент может использовать PKCE, но при обмене кода обязан подтвердить `client_secret`. Если передан `nonce`, он включается в ID-токен после обмена кода. Успех — `302` на `redirect_uri` с `code` и `state`; браузерное приложение после авторизации может запросить JSON с `redirect_to`. После проверки redirect URI ошибки тоже возвращаются редиректом (`error`, `error_description`).
+
+Для внешнего OIDC-провайдера, который сам обменивает authorization code на сервере (например, Firebase Authentication with Identity Platform), зарегистрируйте confidential-клиент. Укажите точный callback провайдера и храните выданный `client_secret` только в настройках самого провайдера. Веб-интерфейс Congix ID авторизует пользователя, показывает согласие и продолжает исходный OIDC-запрос; API-токены пользователя остаются только на домене Congix ID. `APP_URL` и `OIDC_ISSUER` должны указывать на этот же публичный API-домен.
 
 ### Согласие пользователя
 

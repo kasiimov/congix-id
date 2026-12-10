@@ -156,11 +156,14 @@ CREATE TABLE IF NOT EXISTS oauth_codes (
   "userId" uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
   "redirectUri" text NOT NULL,
   "codeChallenge" text NOT NULL,
+  nonce text,
   scopes text[] NOT NULL,
   "expiresAt" timestamptz NOT NULL,
   "usedAt" timestamptz,
   "createdAt" timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE oauth_codes ADD COLUMN IF NOT EXISTS nonce text;
 
 CREATE INDEX IF NOT EXISTS oauth_codes_client_idx ON oauth_codes ("clientId");
 
@@ -185,12 +188,15 @@ CREATE TABLE IF NOT EXISTS consent_tickets (
   "clientId" text NOT NULL REFERENCES oauth_clients ("clientId") ON DELETE CASCADE,
   "redirectUri" text NOT NULL,
   "codeChallenge" text NOT NULL,
+  nonce text,
   state text,
   scopes text[] NOT NULL,
   "expiresAt" timestamptz NOT NULL,
   "usedAt" timestamptz,
   "createdAt" timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE consent_tickets ADD COLUMN IF NOT EXISTS nonce text;
 
 -- Consent a user gave to a client: once granted, the same scopes skip the
 -- consent response on later authorizations.
